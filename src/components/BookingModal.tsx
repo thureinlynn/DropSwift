@@ -5,6 +5,7 @@ import { useI18n } from '../i18n/translations';
 import type { Facility, PackageItem, ShipmentTrip } from '../types/domain';
 import { calculateBookingTotals, calculatePackageItemLineTotal, formatShortDate } from '../utils/cargoLogic';
 import { formatMoney, formatPricePair } from '../utils/currency';
+import { ModalPortal } from './ModalPortal';
 
 interface BookingModalProps {
   trip: ShipmentTrip | null;
@@ -92,7 +93,15 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
       setError(t('errRecipientRequired'));
       return;
     }
-    if (computedItems.length === 0) {
+    if (trip.rateCard.length === 0) {
+      setError(t('errItemsRequired'));
+      return;
+    }
+    const hasInvalidLine = lines.some((line) => {
+      const qty = parseFloat(line.quantity);
+      return !Number.isFinite(qty) || qty <= 0;
+    });
+    if (hasInvalidLine || computedItems.length === 0 || computedItems.length !== lines.length) {
       setError(t('errItemsRequired'));
       return;
     }
@@ -112,17 +121,18 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
   };
 
   return (
-    <div
-      className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="booking-modal-title"
-      onClick={onClose}
-    >
+    <ModalPortal>
       <div
-        className="animate-sheet-up flex max-h-[92vh] w-full max-w-lg flex-col rounded-t-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="booking-modal-title"
+        onClick={onClose}
       >
+        <div
+          className="animate-sheet-up flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
         <div className="shrink-0 border-b border-slate-100 px-5 py-4 dark:border-sky-300/10">
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-600 sm:hidden" aria-hidden="true" />
           <div className="flex items-start justify-between gap-3">
@@ -218,8 +228,9 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
                           <input
                             id={`qty-${line.key}`}
                             type="number"
-                            step="0.5"
-                            min="0.5"
+                            step={selectedRate?.unit === 'kg' ? 'any' : '1'}
+                            min={selectedRate?.unit === 'kg' ? '0.1' : '1'}
+                            required
                             value={line.quantity}
                             onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
                             className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm text-slate-900 tabular-nums focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:focus:border-[#38BDF8]"
@@ -361,7 +372,8 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
             </button>
           </div>
         </form>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

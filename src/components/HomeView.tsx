@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
+import { ModalPortal } from './ModalPortal';
 import type { Facility, RegionCode, ShipmentTrip } from '../types/domain';
 import {
   filterActiveUpcomingTrips,
@@ -419,17 +420,18 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
 
       {/* Trip & Facility Detail Inspection Sheet */}
       {activeTrip && activeFacility && (
-        <div
-          className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] sm:items-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="trip-detail-title"
-          onClick={() => setActiveTrip(null)}
-        >
+        <ModalPortal>
           <div
-            className="animate-sheet-up flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trip-detail-title"
+            onClick={() => setActiveTrip(null)}
           >
+            <div
+              className="animate-sheet-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}
+            >
             {/* Ocean Header Banner */}
             <div className="shrink-0 bg-gradient-to-r from-[#072942] via-[#0B3C5D] to-[#0A7EA4] px-5 py-4 text-white">
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/30 sm:hidden" aria-hidden="true" />
@@ -569,8 +571,9 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                 {activeTrip.status === 'departed' ? t('tripAlreadyDeparted') : t('bookShipment')}
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

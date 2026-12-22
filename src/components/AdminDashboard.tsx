@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   LayoutDashboard,
   Lock,
@@ -11,32 +13,37 @@ import {
   Plus,
   Send,
   ShieldCheck,
-  ShieldPlus,
   Trash2,
+  User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
 import { BrandLogo } from './BrandLogo';
+import { ModalPortal } from './ModalPortal';
+import { BookingItemsEditorModal } from './BookingItemsEditorModal';
 import type {
   CurrencyCode,
   Facility,
   PackageBooking,
-  PackageItem,
   PackageStatus,
   RateCardItem,
   RegionCode,
   ShipmentTrip,
 } from '../types/domain';
 import {
-  calculatePackageItemLineTotal,
   formatShortDate,
+  groupBookingsByTrip,
+  paginateItems,
+  splitAccountsByRole,
   STATUS_SEQUENCE,
 } from '../utils/cargoLogic';
 import { formatMoney, SUPPORTED_NATIVE_CURRENCIES } from '../utils/currency';
 import { Avatar } from './Avatar';
 
 type AdminTab = 'overview' | 'facilities' | 'trips' | 'bookings' | 'admins';
+const ADMIN_PAGE_SIZE = 20;
 
 interface AdminDashboardProps {
   onExit: () => void;
@@ -209,9 +216,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     saveFacility,
     saveTrip,
     updateBookingDetails,
+    deleteBooking,
     updatePackageStatus,
     bulkDispatchTrip,
     createAdminAccount,
+    updateUserRole,
   } = useApp();
   const { t, tripStatusLabel, packageStatusLabel } = useI18n();
 
@@ -222,14 +231,18 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   const [editingFacility, setEditingFacility] = useState<Facility | null>(null);
   const [editingTrip, setEditingTrip] = useState<ShipmentTrip | null>(null);
   const [editingBooking, setEditingBooking] = useState<PackageBooking | null>(null);
+  const [confirmDeleteBookingId, setConfirmDeleteBookingId] = useState<string | null>(null);
   const [statusUpdateTarget, setStatusUpdateTarget] = useState<PackageBooking | null>(null);
   const [statusValue, setStatusValue] = useState<PackageStatus>('received');
   const [statusLocation, setStatusLocation] = useState('');
   const [statusNote, setStatusNote] = useState('');
 
-  // Filters
+  // Filters & Pagination
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'all' | PackageStatus>('all');
+  const [accountSearch, setAccountSearch] = useState('');
+  const [tripPage, setTripPage] = useState(1);
+  const [userPage, setUserPage] = useState(1);
 
   // New Admin form
   const [adminName, setAdminName] = useState('');
@@ -237,6 +250,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   const [adminPhone, setAdminPhone] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [accountError, setAccountError] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -266,16 +280,54 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [bookingSearch, bookingStatusFilter, state.bookings]);
 
+  const { admins: adminAccounts, customers: userAccounts } = useMemo(
+    () => splitAccountsByRole(state.users, accountSearch),
+    [accountSearch, state.users],
+  );
+
+  const bookingGroupsByTrip = useMemo(
+    () => groupBookingsByTrip(filteredBookings, sortedTrips),
+    [filteredBookings, sortedTrips],
+  );
+
+  const paginatedTrips = useMemo(
+    () => paginateItems(sortedTrips, tripPage, ADMIN_PAGE_SIZE),
+    [sortedTrips, tripPage],
+  );
+
+  const paginatedUsers = useMemo(
+    () => paginateItems(userAccounts, userPage, ADMIN_PAGE_SIZE),
+    [userAccounts, userPage],
+  );
+
+  const bookingsCountByUser = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const b of state.bookings) {
+      counts[b.userId] = (counts[b.userId] || 0) + 1;
+    }
+    return counts;
+  }, [state.bookings]);
+
+  const totalAdminCount = useMemo(
+    () => state.users.filter((u) => u.role === 'admin').length,
+    [state.users],
+  );
+
   if (!currentUser || currentUser.role !== 'admin') {
     return <AdminConsoleLogin onExit={onExit} />;
   }
 
-  const navItems: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'overview', label: t('adminOverview'), icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" /> },
-    { id: 'facilities', label: t('adminFacilities'), icon: <Building2 className="h-4 w-4" aria-hidden="true" /> },
-    { id: 'trips', label: t('adminTrips'), icon: <PlaneTakeoff className="h-4 w-4" aria-hidden="true" /> },
-    { id: 'bookings', label: t('adminBookings'), icon: <PackageCheck className="h-4 w-4" aria-hidden="true" /> },
-    { id: 'admins', label: t('adminAdmins'), icon: <ShieldPlus className="h-4 w-4" aria-hidden="true" /> },
+  const navItems: {
+    id: AdminTab;
+    label: string;
+    shortLabel: string;
+    Icon: React.ComponentType<{ className?: string; strokeWidth?: number; 'aria-hidden'?: boolean | 'true' | 'false' }>;
+  }[] = [
+    { id: 'overview', label: t('adminOverview'), shortLabel: t('adminTabShortOverview'), Icon: LayoutDashboard },
+    { id: 'facilities', label: t('adminFacilities'), shortLabel: t('adminTabShortFacilities'), Icon: Building2 },
+    { id: 'trips', label: t('adminTrips'), shortLabel: t('adminTabShortTrips'), Icon: PlaneTakeoff },
+    { id: 'bookings', label: t('adminBookings'), shortLabel: t('adminTabShortBookings'), Icon: PackageCheck },
+    { id: 'admins', label: t('adminAdmins'), shortLabel: t('adminTabShortAccounts'), Icon: Users },
   ];
 
   const handleBulkDispatch = (trip: ShipmentTrip) => {
@@ -365,21 +417,21 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           </div>
         </div>
         <nav className="flex-1 space-y-1 p-3" aria-label="Admin navigation">
-          {navItems.map((item) => {
-            const active = activeTab === item.id;
+          {navItems.map(({ id, label, Icon }) => {
+            const active = activeTab === id;
             return (
               <button
-                key={item.id}
+                key={id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => setActiveTab(id)}
                 className={`pressable flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3.5 text-sm font-semibold transition-colors ${
                   active
                     ? 'bg-[#F26430] text-white shadow-sm'
                     : 'text-sky-100/85 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                {item.icon}
-                {item.label}
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                {label}
               </button>
             );
           })}
@@ -427,27 +479,6 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           </div>
         </header>
 
-        {/* Mobile horizontal nav */}
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 dark:border-sky-300/10 dark:bg-[#0B1C2D] lg:hidden">
-          {navItems.map((item) => {
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`pressable flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-xs font-bold ${
-                  active
-                    ? 'bg-[#F26430] text-white'
-                    : 'bg-[#E9F5FA] text-[#0B3C5D] dark:bg-[#132E47] dark:text-[#BAE6FD]'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-
         {/* Toast */}
         {toastMessage && (
           <div
@@ -458,7 +489,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 lg:p-6">
+        <main className="mx-auto w-full max-w-6xl flex-1 p-4 pb-28 lg:p-6 lg:pb-6">
           {/* OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
@@ -588,7 +619,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           {/* TRIPS & BULK DISPATCH */}
           {activeTab === 'trips' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {t('shipmentTripsNearest', { count: sortedTrips.length })}
                 </p>
@@ -602,8 +633,76 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 </button>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134]">
-                <table className="w-full min-w-[700px] text-left text-sm">
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134]">
+                {/* Mobile stacked card view — zero horizontal scroll */}
+                <div className="divide-y divide-slate-100 dark:divide-sky-300/10 md:hidden">
+                  {paginatedTrips.items.map((trip) => {
+                    const fac = facilitiesById[trip.facilityId];
+                    const receivedCount = state.bookings.filter(
+                      (b) => b.tripId === trip.id && b.status === 'received',
+                    ).length;
+                    return (
+                      <article key={trip.id} className="space-y-3 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                              {trip.tripCode}
+                            </p>
+                            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                              {trip.originCity} → {trip.destinationCity}
+                            </h3>
+                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              {fac?.currency} · {t('rateItemsCount', { count: trip.rateCard.length })}
+                            </p>
+                          </div>
+                          <span className="shrink-0 text-right text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            {tripStatusLabel(trip.status)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-[#112A42]">
+                          <div>
+                            <span className="text-slate-500 dark:text-slate-400">{t('colDeparture')}: </span>
+                            <span className="font-mono font-semibold text-slate-800 tabular-nums dark:text-slate-200">
+                              {formatShortDate(trip.departureDate)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 dark:text-slate-400">{t('colReceived')}: </span>
+                            <span className="font-mono font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                              {receivedCount}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingTrip({
+                                ...trip,
+                                rateCard: trip.rateCard.map((r) => ({ ...r })),
+                              })
+                            }
+                            className="pressable min-h-[38px] rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+                          >
+                            {t('edit')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={trip.status === 'departed' && receivedCount === 0}
+                            onClick={() => handleBulkDispatch(trip)}
+                            className="pressable inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-[#F26430] px-3 text-xs font-bold text-white hover:bg-[#DC501F] disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-700 dark:disabled:text-slate-400"
+                          >
+                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                            {t('bulkDispatch')}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop table view */}
+                <table className="hidden w-full text-left text-sm md:table">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-sky-300/10 dark:bg-[#112A42] dark:text-slate-300">
                     <tr>
                       <th className="px-4 py-3">{t('colTripRoute')}</th>
@@ -614,7 +713,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-sky-300/10">
-                    {sortedTrips.map((trip) => {
+                    {paginatedTrips.items.map((trip) => {
                       const fac = facilitiesById[trip.facilityId];
                       const receivedCount = state.bookings.filter(
                         (b) => b.tripId === trip.id && b.status === 'received',
@@ -671,11 +770,17 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                     })}
                   </tbody>
                 </table>
+
+                <PaginationBar
+                  pagination={paginatedTrips}
+                  onPageChange={setTripPage}
+                  ariaLabel="Trips pagination"
+                />
               </div>
             </div>
           )}
 
-          {/* BOOKINGS */}
+          {/* BOOKINGS — DIVIDED BY EACH TRIP */}
           {activeTab === 'bookings' && (
             <div className="space-y-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -701,193 +806,611 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 </select>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134]">
-                <table className="w-full min-w-[740px] text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-sky-300/10 dark:bg-[#112A42] dark:text-slate-300">
-                    <tr>
-                      <th className="px-4 py-3">{t('colTrackingTrip')}</th>
-                      <th className="px-4 py-3">{t('colRecipient')}</th>
-                      <th className="px-4 py-3 text-right">{t('colTotal')}</th>
-                      <th className="px-4 py-3">{t('colStatus')}</th>
-                      <th className="px-4 py-3 text-right">{t('colActions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-sky-300/10">
-                    {filteredBookings.map((booking) => {
-                      const trip = state.trips.find((tr) => tr.id === booking.tripId);
-                      return (
-                        <tr key={booking.id} className="hover:bg-slate-50/70 dark:hover:bg-white/5">
-                          <td className="px-4 py-3">
-                            <p className="font-mono text-xs font-semibold text-slate-900 tabular-nums dark:text-slate-100">
-                              {booking.trackingCode}
-                            </p>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                              {trip?.tripCode || '—'} · {booking.items.length}{' '}
-                              {booking.items.length === 1 ? t('itemSingle') : t('itemPlural')}
-                            </p>
-                          </td>
-                          <td className="px-4 py-3">
-                            <p className="font-medium text-slate-900 dark:text-slate-100">{booking.recipientName}</p>
-                            <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                              {booking.recipientPhone}
-                            </p>
-                          </td>
-                          <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
-                            {formatMoney(booking.totalAmount, booking.currency)}
-                          </td>
-                          <td className="px-4 py-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            {packageStatusLabel(booking.status)}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditingBooking({
-                                    ...booking,
-                                    items: booking.items.map((i) => ({ ...i })),
-                                  })
-                                }
-                                className="min-h-[34px] rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+              {bookingGroupsByTrip.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white px-4 py-10 text-center text-xs font-medium text-slate-500 dark:border-sky-300/15 dark:bg-[#0D2134] dark:text-slate-400">
+                  {t('noBookingsFound')}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {bookingGroupsByTrip.map((group) => {
+                    const trip = group.trip;
+                    return (
+                      <section
+                        key={group.tripId}
+                        aria-labelledby={`trip-group-${group.tripId}`}
+                        className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#E9F5FA]/70 px-4 py-3 dark:border-sky-300/10 dark:bg-[#112A42]">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <PlaneTakeoff
+                                className="h-4 w-4 shrink-0 text-[#0B3C5D] dark:text-[#7DD3FC]"
+                                aria-hidden="true"
+                              />
+                              <h2
+                                id={`trip-group-${group.tripId}`}
+                                className="font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]"
                               >
-                                {t('editItems')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStatusUpdateTarget(booking);
-                                  setStatusValue(booking.status === 'booked' ? 'received' : booking.status);
-                                  setStatusLocation(facilitiesById[booking.facilityId]?.name || '');
-                                  setStatusNote('');
-                                }}
-                                className="min-h-[34px] rounded-lg bg-[#0B3C5D] px-2.5 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
-                              >
-                                {t('updateStatus')}
-                              </button>
+                                {trip ? trip.tripCode : t('unassignedTripLabel')}
+                              </h2>
+                              {trip && (
+                                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                  {trip.originCity} → {trip.destinationCity}
+                                </span>
+                              )}
                             </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            {trip && (
+                              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                {t('departsPrefix')} {formatShortDate(trip.departureDate)} ·{' '}
+                                {tripStatusLabel(trip.status)}
+                              </p>
+                            )}
+                          </div>
+                          <div className="text-right text-xs font-semibold text-slate-600 dark:text-slate-300">
+                            <span className="font-mono tabular-nums">
+                              {group.bookings.length === 1
+                                ? t('bookingCountSingle')
+                                : t('bookingsCountShort', { count: group.bookings.length })}
+                            </span>
+                            <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
+                            <span className="font-mono tabular-nums">
+                              {group.totalItemsCount}{' '}
+                              {group.totalItemsCount === 1 ? t('itemSingle') : t('itemPlural')}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Mobile stacked booking cards — zero horizontal scroll */}
+                        <div className="divide-y divide-slate-100 dark:divide-sky-300/10 md:hidden">
+                          {group.bookings.map((booking) => (
+                            <article key={booking.id} className="space-y-2.5 p-4">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                                    {booking.trackingCode}
+                                  </p>
+                                  <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                    {booking.recipientName}
+                                  </p>
+                                  <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                                    {booking.recipientPhone}
+                                  </p>
+                                </div>
+                                <div className="shrink-0 text-right">
+                                  <p className="font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                                    {formatMoney(booking.totalAmount, booking.currency)}
+                                  </p>
+                                  <p className="mt-0.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                    {packageStatusLabel(booking.status)}
+                                  </p>
+                                </div>
+                              </div>
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                {booking.items.length}{' '}
+                                {booking.items.length === 1 ? t('itemSingle') : t('itemPlural')}
+                                {booking.items.length > 0 && (
+                                  <>
+                                    {' · '}
+                                    {booking.items.map((i) => i.itemType).join(', ')}
+                                  </>
+                                )}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingBooking({
+                                      ...booking,
+                                      items: booking.items.map((i) => ({ ...i })),
+                                    })
+                                  }
+                                  className="min-h-[36px] flex-1 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+                                >
+                                  {t('editItems')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setStatusUpdateTarget(booking);
+                                    setStatusValue(booking.status === 'booked' ? 'received' : booking.status);
+                                    setStatusLocation(facilitiesById[booking.facilityId]?.name || '');
+                                    setStatusNote('');
+                                  }}
+                                  className="min-h-[36px] flex-1 rounded-xl bg-[#0B3C5D] px-3 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                                >
+                                  {t('updateStatus')}
+                                </button>
+                                {confirmDeleteBookingId === booking.id ? (
+                                  <div className="flex w-full items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const code = booking.trackingCode;
+                                        const res = deleteBooking(booking.id);
+                                        if (res.ok) {
+                                          setConfirmDeleteBookingId(null);
+                                          showToast(t('bookingCancelledToast', { trackingCode: code }));
+                                        }
+                                      }}
+                                      className="min-h-[36px] flex-1 rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700"
+                                    >
+                                      {t('confirmDelete')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteBookingId(null)}
+                                      className="min-h-[36px] flex-1 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-300"
+                                    >
+                                      {t('cancel')}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteBookingId(booking.id)}
+                                    aria-label={`${t('deleteBooking')} ${booking.trackingCode}`}
+                                    className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400 dark:hover:bg-red-950/40"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+
+                        {/* Desktop table view per trip */}
+                        <table className="hidden w-full text-left text-sm md:table">
+                          <thead className="border-b border-slate-100 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-sky-300/10 dark:bg-[#0F263B] dark:text-slate-300">
+                            <tr>
+                              <th className="px-4 py-2.5">{t('colTrackingTrip')}</th>
+                              <th className="px-4 py-2.5">{t('colRecipient')}</th>
+                              <th className="px-4 py-2.5 text-right">{t('colTotal')}</th>
+                              <th className="px-4 py-2.5">{t('colStatus')}</th>
+                              <th className="px-4 py-2.5 text-right">{t('colActions')}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-sky-300/10">
+                            {group.bookings.map((booking) => (
+                              <tr key={booking.id} className="hover:bg-slate-50/70 dark:hover:bg-white/5">
+                                <td className="px-4 py-3">
+                                  <p className="font-mono text-xs font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                                    {booking.trackingCode}
+                                  </p>
+                                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    {booking.items.length}{' '}
+                                    {booking.items.length === 1 ? t('itemSingle') : t('itemPlural')}
+                                    {booking.items.length > 0 && (
+                                      <> · {booking.items.map((i) => i.itemType).join(', ')}</>
+                                    )}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <p className="font-medium text-slate-900 dark:text-slate-100">
+                                    {booking.recipientName}
+                                  </p>
+                                  <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                                    {booking.recipientPhone}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                                  {formatMoney(booking.totalAmount, booking.currency)}
+                                </td>
+                                <td className="px-4 py-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                  {packageStatusLabel(booking.status)}
+                                </td>
+                                <td className="px-4 py-3 text-right">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingBooking({
+                                          ...booking,
+                                          items: booking.items.map((i) => ({ ...i })),
+                                        })
+                                      }
+                                      className="min-h-[34px] rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+                                    >
+                                      {t('editItems')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setStatusUpdateTarget(booking);
+                                        setStatusValue(booking.status === 'booked' ? 'received' : booking.status);
+                                        setStatusLocation(facilitiesById[booking.facilityId]?.name || '');
+                                        setStatusNote('');
+                                      }}
+                                      className="min-h-[34px] rounded-lg bg-[#0B3C5D] px-2.5 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                                    >
+                                      {t('updateStatus')}
+                                    </button>
+                                    {confirmDeleteBookingId === booking.id ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const code = booking.trackingCode;
+                                            const res = deleteBooking(booking.id);
+                                            if (res.ok) {
+                                              setConfirmDeleteBookingId(null);
+                                              showToast(t('bookingCancelledToast', { trackingCode: code }));
+                                            }
+                                          }}
+                                          className="min-h-[34px] rounded-lg bg-red-600 px-2.5 text-xs font-bold text-white hover:bg-red-700"
+                                        >
+                                          {t('confirmDelete')}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteBookingId(null)}
+                                          className="min-h-[34px] rounded-lg border border-slate-200 px-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-300"
+                                        >
+                                          {t('cancel')}
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteBookingId(booking.id)}
+                                        aria-label={`${t('deleteBooking')} ${booking.trackingCode}`}
+                                        className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400 dark:hover:bg-red-950/40"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ACCOUNTS — DIVIDED INTO ADMIN ACCOUNTS & USER ACCOUNTS */}
+          {activeTab === 'admins' && (
+            <div className="space-y-5">
+              {/* Account Search */}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <input
+                  type="search"
+                  aria-label={t('searchAccountsPlaceholder')}
+                  value={accountSearch}
+                  onChange={(e) => {
+                    setAccountSearch(e.target.value);
+                    setUserPage(1);
+                  }}
+                  placeholder={t('searchAccountsPlaceholder')}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0D2134] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#38BDF8] sm:max-w-sm"
+                />
+                <div className="flex items-center gap-3 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#F26430] dark:text-[#FF8C3B]" aria-hidden="true" />
+                    {t('adminAccountsTitle')}: <strong className="font-mono tabular-nums">{adminAccounts.length}</strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <UserIcon className="h-3.5 w-3.5 text-[#0A7EA4] dark:text-sky-300" aria-hidden="true" />
+                    {t('userAccountsTitle')}: <strong className="font-mono tabular-nums">{userAccounts.length}</strong>
+                  </span>
+                </div>
+              </div>
+
+              {accountError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-300"
+                >
+                  {accountError}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+                {/* Left/Main Column: Two Clearly Divided Account Sections */}
+                <div className="space-y-5 lg:col-span-8">
+                  {/* SECTION 1: ADMIN ACCOUNTS */}
+                  <section
+                    aria-labelledby="admin-accounts-heading"
+                    className="overflow-hidden rounded-2xl border border-[#F26430]/25 bg-white shadow-[0_4px_14px_rgba(11,60,93,0.04)] dark:border-[#FF8C3B]/25 dark:bg-[#0D2134]"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-[#FFF1EB]/70 px-4 py-3.5 dark:border-sky-300/10 dark:bg-[#241915] lg:px-5">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="h-4.5 w-4.5 text-[#F26430] dark:text-[#FF8C3B]" aria-hidden="true" />
+                        <h2
+                          id="admin-accounts-heading"
+                          className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100"
+                        >
+                          {t('adminAccountsTitle')}
+                        </h2>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
+                        {adminAccounts.length}
+                      </span>
+                    </div>
+
+                    {adminAccounts.length === 0 ? (
+                      <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                        {t('noAdminAccountsMatch')}
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-sky-300/10">
+                        {adminAccounts.map((u) => {
+                          const isSelf = u.id === currentUser.id;
+                          const canDemote = !isSelf && totalAdminCount > 1;
+                          const location = [u.city, u.country].filter(Boolean).join(', ');
+                          return (
+                            <div
+                              key={u.id}
+                              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 lg:px-5"
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <Avatar
+                                  name={u.name}
+                                  seed={u.avatarSeed}
+                                  avatarUrl={u.avatarUrl}
+                                  presetIndex={u.avatarPresetIndex}
+                                  size={40}
+                                />
+                                <div className="min-w-0">
+                                  <p className="flex items-center gap-1.5 truncate text-sm font-bold text-slate-900 dark:text-slate-100">
+                                    <span className="truncate">{u.name}</span>
+                                    {isSelf && (
+                                      <span className="text-[11px] font-semibold text-[#F26430] dark:text-[#FF8C3B]">
+                                        ({t('youBadge')})
+                                      </span>
+                                    )}
+                                  </p>
+                                  <p className="break-all text-xs text-slate-500 dark:text-slate-400">{u.email}</p>
+                                  <p className="break-words text-[11px] text-slate-400 dark:text-slate-500">
+                                    {[u.phone, location, u.authProvider === 'google' ? t('providerGoogle') : t('providerEmail')]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span className="text-xs font-bold text-[#F26430] dark:text-[#FF8C3B]">
+                                  {t('adminRoleBadge')}
+                                </span>
+                                {canDemote && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAccountError(null);
+                                      const res = updateUserRole(u.id, 'user');
+                                      if (!res.ok) {
+                                        setAccountError(res.error || 'Could not update role.');
+                                      } else {
+                                        showToast(`${u.email} moved to User Accounts.`);
+                                      }
+                                    }}
+                                    className="pressable min-h-[32px] rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-300 dark:hover:bg-white/10"
+                                  >
+                                    {t('demoteToUser')}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* SECTION 2: USER ACCOUNTS */}
+                  <section
+                    aria-labelledby="user-accounts-heading"
+                    className="overflow-hidden rounded-2xl border border-[#0B3C5D]/12 bg-white shadow-[0_4px_14px_rgba(11,60,93,0.04)] dark:border-sky-300/15 dark:bg-[#0D2134]"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-[#E9F5FA]/70 px-4 py-3.5 dark:border-sky-300/10 dark:bg-[#112A42] lg:px-5">
+                      <div className="flex items-center gap-2">
+                        <Users className="h-4.5 w-4.5 text-[#0A7EA4] dark:text-sky-300" aria-hidden="true" />
+                        <h2
+                          id="user-accounts-heading"
+                          className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100"
+                        >
+                          {t('userAccountsTitle')}
+                        </h2>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-[#0A7EA4] tabular-nums dark:text-sky-300">
+                        {userAccounts.length}
+                      </span>
+                    </div>
+
+                    {userAccounts.length === 0 ? (
+                      <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                        {accountSearch.trim() ? t('noUserAccountsMatch') : t('noUserAccountsYet')}
+                      </p>
+                    ) : (
+                      <>
+                        <div className="divide-y divide-slate-100 dark:divide-sky-300/10">
+                          {paginatedUsers.items.map((u) => {
+                            const location = [u.city, u.country].filter(Boolean).join(', ');
+                            const bkCount = bookingsCountByUser[u.id] || 0;
+                            return (
+                              <div
+                                key={u.id}
+                                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 lg:px-5"
+                              >
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <Avatar
+                                    name={u.name}
+                                    seed={u.avatarSeed}
+                                    avatarUrl={u.avatarUrl}
+                                    presetIndex={u.avatarPresetIndex}
+                                    size={40}
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
+                                      {u.name}
+                                    </p>
+                                    <p className="break-all text-xs text-slate-500 dark:text-slate-400">{u.email}</p>
+                                    <p className="break-words text-[11px] text-slate-400 dark:text-slate-500">
+                                      {[
+                                        u.phone,
+                                        location,
+                                        bkCount === 1
+                                          ? t('bookingCountSingle')
+                                          : t('bookingsCountShort', { count: bkCount }),
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                    {t('userRoleBadge')}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAccountError(null);
+                                      const res = updateUserRole(u.id, 'admin');
+                                      if (!res.ok) {
+                                        setAccountError(res.error || 'Could not update role.');
+                                      } else {
+                                        showToast(`${u.email} promoted to Admin Accounts.`);
+                                      }
+                                    }}
+                                    className="pressable min-h-[32px] rounded-lg border border-[#0B3C5D]/20 bg-[#E9F5FA] px-2.5 text-xs font-bold text-[#0B3C5D] hover:bg-[#0B3C5D] hover:text-white dark:border-sky-300/20 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-[#0A7EA4] dark:hover:text-white"
+                                  >
+                                    {t('promoteToAdmin')}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <PaginationBar
+                          pagination={paginatedUsers}
+                          onPageChange={setUserPage}
+                          ariaLabel="User accounts pagination"
+                        />
+                      </>
+                    )}
+                  </section>
+                </div>
+
+                {/* Side Column: Create Admin Account Form */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-sky-300/15 dark:bg-[#0D2134] lg:col-span-4 lg:p-5">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {t('createAdminAccount')}
+                  </h2>
+                  <form onSubmit={handleCreateAdmin} className="mt-4 space-y-3">
+                    <div>
+                      <label htmlFor="adm-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {t('fullName')}
+                      </label>
+                      <input
+                        id="adm-name"
+                        type="text"
+                        required
+                        value={adminName}
+                        onChange={(e) => setAdminName(e.target.value)}
+                        className={inputBaseClass}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-email" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {t('emailAddress')}
+                      </label>
+                      <input
+                        id="adm-email"
+                        type="email"
+                        required
+                        value={adminEmail}
+                        onChange={(e) => setAdminEmail(e.target.value)}
+                        className={inputBaseClass}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-phone" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {t('phoneLabel')}
+                      </label>
+                      <input
+                        id="adm-phone"
+                        type="tel"
+                        value={adminPhone}
+                        onChange={(e) => setAdminPhone(e.target.value)}
+                        className={inputBaseClass}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-pass" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                        {t('temporaryPassword')}
+                      </label>
+                      <input
+                        id="adm-pass"
+                        type="password"
+                        required
+                        minLength={6}
+                        value={adminPassword}
+                        onChange={(e) => setAdminPassword(e.target.value)}
+                        className={inputBaseClass}
+                      />
+                    </div>
+                    {adminError && (
+                      <p
+                        role="alert"
+                        className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300"
+                      >
+                        {adminError}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      className="pressable min-h-[44px] w-full rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                    >
+                      {t('createAdminBtn')}
+                    </button>
+                  </form>
+                </section>
               </div>
             </div>
           )}
-
-          {/* ADMINS */}
-          {activeTab === 'admins' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-sky-300/15 dark:bg-[#0D2134] lg:p-5">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {t('createAdminAccount')}
-                </h2>
-                <form onSubmit={handleCreateAdmin} className="mt-4 space-y-3">
-                  <div>
-                    <label htmlFor="adm-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {t('fullName')}
-                    </label>
-                    <input
-                      id="adm-name"
-                      type="text"
-                      required
-                      value={adminName}
-                      onChange={(e) => setAdminName(e.target.value)}
-                      className={inputBaseClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="adm-email" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {t('emailAddress')}
-                    </label>
-                    <input
-                      id="adm-email"
-                      type="email"
-                      required
-                      value={adminEmail}
-                      onChange={(e) => setAdminEmail(e.target.value)}
-                      className={inputBaseClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="adm-phone" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {t('phoneLabel')}
-                    </label>
-                    <input
-                      id="adm-phone"
-                      type="tel"
-                      value={adminPhone}
-                      onChange={(e) => setAdminPhone(e.target.value)}
-                      className={inputBaseClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="adm-pass" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                      {t('temporaryPassword')}
-                    </label>
-                    <input
-                      id="adm-pass"
-                      type="password"
-                      required
-                      minLength={6}
-                      value={adminPassword}
-                      onChange={(e) => setAdminPassword(e.target.value)}
-                      className={inputBaseClass}
-                    />
-                  </div>
-                  {adminError && (
-                    <p
-                      role="alert"
-                      className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300"
-                    >
-                      {adminError}
-                    </p>
-                  )}
-                  <button
-                    type="submit"
-                    className="pressable min-h-[44px] w-full rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
-                  >
-                    {t('createAdminBtn')}
-                  </button>
-                </form>
-              </section>
-
-              <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-sky-300/15 dark:bg-[#0D2134] lg:p-5">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {t('allAccounts')} ({state.users.length})
-                </h2>
-                <div className="mt-3 divide-y divide-slate-100 dark:divide-sky-300/10">
-                  {state.users.map((u) => (
-                    <div key={u.id} className="flex items-center justify-between gap-3 py-3">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <Avatar
-                          name={u.name}
-                          seed={u.avatarSeed}
-                          avatarUrl={u.avatarUrl}
-                          presetIndex={u.avatarPresetIndex}
-                          size={38}
-                        />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{u.name}</p>
-                          <p className="truncate text-xs text-slate-500 dark:text-slate-400">{u.email}</p>
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 text-xs font-semibold ${
-                          u.role === 'admin'
-                            ? 'text-[#0B3C5D] dark:text-[#7DD3FC]'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {u.role === 'admin' ? t('adminRoleBadge') : t('userRoleBadge')}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </div>
-          )}
         </main>
+      </div>
+
+      {/* Mobile-only floating bottom tab bar (icon color highlight, no background pill) */}
+      <div className="pb-safe pointer-events-none fixed bottom-0 left-1/2 z-30 flex w-full max-w-md -translate-x-1/2 justify-center px-3 pb-3 lg:hidden">
+        <nav
+          aria-label="Admin mobile navigation"
+          className="pointer-events-auto grid w-full grid-cols-5 items-center rounded-full border border-[#0B3C5D]/12 bg-white/95 p-1.5 shadow-[0_10px_30px_rgba(11,60,93,0.16)] backdrop-blur-md dark:border-sky-300/15 dark:bg-[#0D2134]/95 dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+        >
+          {navItems.map(({ id, shortLabel, label, Icon }) => {
+            const isActive = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                aria-label={label}
+                aria-current={isActive ? 'page' : undefined}
+                className={`pressable flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-full bg-transparent text-[10px] font-bold ${
+                  isActive
+                    ? 'text-[#0B3C5D] dark:text-slate-100'
+                    : 'text-slate-400 hover:text-[#0B3C5D] dark:text-slate-500 dark:hover:text-slate-200'
+                }`}
+              >
+                <Icon
+                  className={`h-5 w-5 transition-transform duration-200 ${
+                    isActive ? 'scale-110 text-[#F26430] dark:text-[#FF8C3B]' : ''
+                  }`}
+                  strokeWidth={isActive ? 2.4 : 2}
+                  aria-hidden="true"
+                />
+                <span className="max-w-full truncate px-0.5">{shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {/* Facility Editor Modal */}
@@ -921,27 +1444,34 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       {editingBooking && (
         <BookingItemsEditorModal
           booking={editingBooking}
+          rateCard={state.trips.find((tr) => tr.id === editingBooking.tripId)?.rateCard || []}
+          mode="admin"
           onClose={() => setEditingBooking(null)}
           onSave={(patch) => {
-            updateBookingDetails(editingBooking.id, patch);
-            setEditingBooking(null);
-            showToast(`Updated booking ${editingBooking.trackingCode}.`);
+            const res = updateBookingDetails(editingBooking.id, patch);
+            if (res.ok) {
+              const code = editingBooking.trackingCode;
+              setEditingBooking(null);
+              showToast(t('bookingUpdatedToast', { trackingCode: code }));
+            }
+            return res;
           }}
         />
       )}
 
       {/* Update Package Status Modal */}
       {statusUpdateTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 dark:bg-black/70"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setStatusUpdateTarget(null)}
-        >
+        <ModalPortal>
           <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134]"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setStatusUpdateTarget(null)}
           >
+            <div
+              className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-start justify-between">
               <div>
                 <p className="font-mono text-xs text-slate-500 dark:text-slate-400">
@@ -1015,10 +1545,61 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 {t('saveStatus')}
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
+  );
+}
+
+function PaginationBar<T>({
+  pagination,
+  onPageChange,
+  ariaLabel,
+}: {
+  pagination: ReturnType<typeof paginateItems<T>>;
+  onPageChange: (nextPage: number) => void;
+  ariaLabel: string;
+}) {
+  const { t } = useI18n();
+  if (pagination.totalItems === 0) return null;
+  return (
+    <nav
+      aria-label={ariaLabel}
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-3 text-xs text-slate-600 dark:border-sky-300/10 dark:text-slate-300"
+    >
+      <p className="font-mono tabular-nums">
+        {t('paginationSummary', {
+          start: pagination.startIndex,
+          end: pagination.endIndex,
+          total: pagination.totalItems,
+        })}
+      </p>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={!pagination.hasPrev}
+          onClick={() => onPageChange(pagination.page - 1)}
+          className="pressable inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('prevPage')}
+        </button>
+        <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+          {t('pageOfTotal', { page: pagination.page, totalPages: pagination.totalPages })}
+        </span>
+        <button
+          type="button"
+          disabled={!pagination.hasNext}
+          onClick={() => onPageChange(pagination.page + 1)}
+          className="pressable inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+        >
+          {t('nextPage')}
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </nav>
   );
 }
 
@@ -1044,17 +1625,18 @@ function FacilityEditorModal({
     'mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:focus:border-[#38BDF8]';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 dark:bg-black/70"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <form
-        onSubmit={handleSubmit}
-        className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134]"
-        onClick={(e) => e.stopPropagation()}
+    <ModalPortal>
+      <div
+        className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        onClick={onClose}
       >
+        <form
+          onSubmit={handleSubmit}
+          className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
             {facility.name ? `${t('editFacilityPrefix')} ${facility.code}` : t('newFacility')}
@@ -1202,8 +1784,9 @@ function FacilityEditorModal({
             {t('saveFacility')}
           </button>
         </div>
-      </form>
-    </div>
+        </form>
+      </div>
+    </ModalPortal>
   );
 }
 
@@ -1259,17 +1842,18 @@ function TripEditorModal({
     'mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:focus:border-[#38BDF8]';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 dark:bg-black/70"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <form
-        onSubmit={handleSubmit}
-        className="max-h-[90vh] w-full max-w-xl space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134]"
-        onClick={(e) => e.stopPropagation()}
+    <ModalPortal>
+      <div
+        className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        onClick={onClose}
       >
+        <form
+          onSubmit={handleSubmit}
+          className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-xl space-y-3 overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
             {trip.tripCode ? `${t('editTripPrefix')} ${trip.tripCode}` : t('newShipmentTrip')}
@@ -1431,168 +2015,8 @@ function TripEditorModal({
             {t('saveTrip')}
           </button>
         </div>
-      </form>
-    </div>
-  );
-}
-
-function BookingItemsEditorModal({
-  booking,
-  onClose,
-  onSave,
-}: {
-  booking: PackageBooking;
-  onClose: () => void;
-  onSave: (patch: {
-    recipientName: string;
-    recipientPhone: string;
-    deliveryNotes?: string;
-    items: PackageItem[];
-  }) => void;
-}) {
-  const { t } = useI18n();
-  const [recipientName, setRecipientName] = useState(booking.recipientName);
-  const [recipientPhone, setRecipientPhone] = useState(booking.recipientPhone);
-  const [deliveryNotes, setDeliveryNotes] = useState(booking.deliveryNotes || '');
-  const [items, setItems] = useState<PackageItem[]>(booking.items);
-
-  const updateItem = (idx: number, patch: Partial<PackageItem>) => {
-    setItems((prev) =>
-      prev.map((item, i) => {
-        if (i !== idx) return item;
-        const merged = { ...item, ...patch };
-        merged.lineTotal = calculatePackageItemLineTotal(
-          {
-            id: merged.rateCardItemId,
-            itemType: merged.itemType,
-            unit: merged.unit,
-            rate: merged.unitRate,
-          },
-          merged.quantity,
-        );
-        return merged;
-      }),
-    );
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 dark:bg-black/70"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <div
-        className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{booking.trackingCode}</p>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">{t('editBookingItems')}</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close booking editor"
-            className="p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('colRecipient')}</label>
-            <input
-              value={recipientName}
-              onChange={(e) => setRecipientName(e.target.value)}
-              className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('phoneLabel')}</label>
-            <input
-              value={recipientPhone}
-              onChange={(e) => setRecipientPhone(e.target.value)}
-              className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2 border-t border-slate-100 pt-3 dark:border-sky-300/10">
-          <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-            {t('lineItemsLabel')} ({booking.currency})
-          </p>
-          {items.map((item, idx) => (
-            <div key={item.id} className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-sky-300/15 dark:bg-[#112A42]">
-              <input
-                value={item.itemType}
-                onChange={(e) => updateItem(idx, { itemType: e.target.value })}
-                className="min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
-              />
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] text-slate-500 dark:text-slate-400">
-                    {t('qtyLabel', { unit: item.unit })}
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    value={item.quantity}
-                    onChange={(e) => updateItem(idx, { quantity: parseFloat(e.target.value) || 0 })}
-                    className="min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-slate-500 dark:text-slate-400">{t('unitRateLabel')}</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={item.unitRate}
-                    onChange={(e) => updateItem(idx, { unitRate: parseFloat(e.target.value) || 0 })}
-                    className="min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-slate-500 dark:text-slate-400">{t('colTotal')}</label>
-                  <p className="flex min-h-[36px] items-center font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
-                    {formatMoney(item.lineTotal, booking.currency)}
-                  </p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('notesLabel')}</label>
-          <textarea
-            rows={2}
-            value={deliveryNotes}
-            onChange={(e) => setDeliveryNotes(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
-          />
-        </div>
-
-        <div className="flex gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[42px] flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
-          >
-            {t('cancel')}
-          </button>
-          <button
-            type="button"
-            onClick={() => onSave({ recipientName, recipientPhone, deliveryNotes, items })}
-            className="min-h-[42px] flex-1 rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
-          >
-            {t('saveChanges')}
-          </button>
-        </div>
+        </form>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

@@ -1,6 +1,7 @@
 import { Download, MoreVertical, Share, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import { BrandLogo } from './BrandLogo';
+import { ModalPortal } from './ModalPortal';
 
 interface InstallBannerProps {
   onInstall: () => void;
@@ -70,17 +71,18 @@ export function InstallGuideSheet({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="install-guide-title"
-      onClick={onClose}
-    >
+    <ModalPortal>
       <div
-        className="animate-sheet-up w-full max-w-md rounded-t-3xl border border-slate-200 bg-white p-5 pb-safe dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl sm:p-6"
-        onClick={(e) => e.stopPropagation()}
+        className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="install-guide-title"
+        onClick={onClose}
       >
+        <div
+          className="animate-sheet-up max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 pb-safe dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl sm:p-6"
+          onClick={(e) => e.stopPropagation()}
+        >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-600 sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -172,7 +174,8 @@ export function InstallGuideSheet({
             </button>
           </div>
         )}
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

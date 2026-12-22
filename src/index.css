@@ -86,7 +86,7 @@ html.dark .desktop-air-grid {
     opacity: 0.92;
   }
   to {
-    transform: translateY(0) scale(1);
+    transform: none;
     opacity: 1;
   }
 }
@@ -106,7 +106,7 @@ html.dark .desktop-air-grid {
     opacity: 0;
   }
   to {
-    transform: translateY(0) scale(1);
+    transform: none;
     opacity: 1;
   }
 }
@@ -117,13 +117,13 @@ html.dark .desktop-air-grid {
     opacity: 0;
   }
   to {
-    transform: translateY(0);
+    transform: none;
     opacity: 1;
   }
 }
 
 .animate-sheet-up {
-  animation: sheetSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sheetSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-backdrop-in {
@@ -131,11 +131,11 @@ html.dark .desktop-air-grid {
 }
 
 .animate-card-in {
-  animation: cardFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cardFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-view-enter {
-  animation: viewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: viewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .pressable {

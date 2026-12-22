@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, ChevronRight, Package, Plane } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ChevronRight, Edit3, Package, Plane, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
 import type { PackageBooking, PackageStatus } from '../types/domain';
 import {
+  canUserManageBooking,
   formatDateTime,
   formatShortDate,
   STATUS_SEQUENCE,
 } from '../utils/cargoLogic';
 import { formatMoney, formatPricePair } from '../utils/currency';
+import { BookingItemsEditorModal } from './BookingItemsEditorModal';
 
 const STATUS_TEXT_COLOR: Record<PackageStatus, string> = {
   booked: 'text-slate-600 dark:text-slate-400',
@@ -33,10 +35,18 @@ interface PackagesViewProps {
 }
 
 export function PackagesView({ onExploreTrips }: PackagesViewProps) {
-  const { currentUser, state, facilitiesById } = useApp();
+  const { currentUser, state, facilitiesById, updateBookingDetails, deleteBooking } = useApp();
   const { t, packageStatusLabel, packageStageShortLabel } = useI18n();
   const [statusFilter, setStatusFilter] = useState<'all' | PackageStatus>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editingBooking, setEditingBooking] = useState<PackageBooking | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const showFeedback = (msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback((curr) => (curr === msg ? null : curr)), 3200);
+  };
 
   const userBookings = useMemo(() => {
     if (!currentUser) return [];
@@ -78,16 +88,30 @@ export function PackagesView({ onExploreTrips }: PackagesViewProps) {
     );
     const currentStageIndex = STATUS_SEQUENCE.indexOf(selectedBooking.status);
 
+    const canManage = canUserManageBooking(selectedBooking.status);
+
     return (
       <div className="animate-view-enter space-y-4 px-4 py-4 md:px-6 md:py-6">
         <button
           type="button"
-          onClick={() => setSelectedId(null)}
+          onClick={() => {
+            setConfirmCancelId(null);
+            setSelectedId(null);
+          }}
           className="pressable inline-flex min-h-[40px] items-center gap-1.5 text-sm font-bold text-[#0B3C5D] hover:text-[#F26430] dark:text-sky-300 dark:hover:text-[#FF8C3B]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           {t('backToPackages')}
         </button>
+
+        {feedback && (
+          <div
+            role="status"
+            className="animate-card-in rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-700/40 dark:bg-emerald-950/50 dark:text-emerald-200"
+          >
+            {feedback}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
           <div className="space-y-4 lg:col-span-5">
@@ -226,9 +250,68 @@ export function PackagesView({ onExploreTrips }: PackagesViewProps) {
 
             {/* Items & Fee Breakdown */}
             <section className="rounded-[22px] border border-[#0B3C5D]/10 bg-white p-4 shadow-[0_4px_16px_rgba(11,60,93,0.04)] dark:border-sky-300/12 dark:bg-[#0D2134]">
-              <h2 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
-                {t('itemsFeeBreakdown')}
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+                  {t('itemsFeeBreakdown')}
+                </h2>
+                {canManage && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingBooking({
+                          ...selectedBooking,
+                          items: selectedBooking.items.map((i) => ({ ...i })),
+                        })
+                      }
+                      className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#E9F5FA] px-3 text-xs font-bold text-[#0B3C5D] hover:bg-[#0B3C5D] hover:text-white dark:bg-sky-950/70 dark:text-sky-200 dark:hover:bg-[#0A7EA4] dark:hover:text-white"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t('manageBookingItems')}
+                    </button>
+                    {confirmCancelId === selectedBooking.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const code = selectedBooking.trackingCode;
+                            const res = deleteBooking(selectedBooking.id);
+                            if (res.ok) {
+                              setConfirmCancelId(null);
+                              setSelectedId(null);
+                              showFeedback(t('bookingCancelledToast', { trackingCode: code }));
+                            }
+                          }}
+                          className="pressable min-h-[34px] rounded-full bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700"
+                        >
+                          {t('confirmCancelBooking')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelId(null)}
+                          className="pressable min-h-[34px] rounded-full border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-white/10"
+                        >
+                          {t('keepBooking')}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelId(selectedBooking.id)}
+                        className="pressable inline-flex min-h-[34px] items-center gap-1 rounded-full border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900/50 dark:bg-transparent dark:text-red-400 dark:hover:bg-red-950/40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {t('cancelBooking')}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              {!canManage && (
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  {t('lockedAfterReceiveNote')}
+                </p>
+              )}
               <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
                 {selectedBooking.items.map((item) => (
                   <div key={item.id} className="flex items-start justify-between gap-3 py-2.5">
@@ -276,12 +359,38 @@ export function PackagesView({ onExploreTrips }: PackagesViewProps) {
             </section>
           </div>
         </div>
+
+        {editingBooking && (
+          <BookingItemsEditorModal
+            booking={editingBooking}
+            rateCard={trip?.rateCard || []}
+            mode="user"
+            onClose={() => setEditingBooking(null)}
+            onSave={(patch) => {
+              const res = updateBookingDetails(editingBooking.id, patch);
+              if (res.ok) {
+                const code = editingBooking.trackingCode;
+                setEditingBooking(null);
+                showFeedback(t('bookingUpdatedToast', { trackingCode: code }));
+              }
+              return res;
+            }}
+          />
+        )}
       </div>
     );
   }
 
   return (
     <div className="animate-view-enter space-y-4 px-4 py-4 md:px-6 md:py-6">
+      {feedback && (
+        <div
+          role="status"
+          className="animate-card-in rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-700/40 dark:bg-emerald-950/50 dark:text-emerald-200"
+        >
+          {feedback}
+        </div>
+      )}
       <div>
         <h1 className="font-display text-2xl font-extrabold text-[#0B3C5D] dark:text-slate-100">
           {t('navMyPackages')}

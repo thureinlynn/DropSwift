@@ -3,13 +3,20 @@ import assert from 'node:assert/strict';
 import {
   calculateBookingTotals,
   calculatePackageItemLineTotal,
+  canChangeAccountRole,
+  canUserManageBooking,
   filterActiveUpcomingTrips,
   generateRandomAvatarSeed,
+  generateTrackingCode,
   getDeterministicAvatarIndex,
   getDiceBearAvatarUrl,
+  groupBookingsByTrip,
+  paginateItems,
   performBulkDispatch,
   sortTripsByNearestDeparture,
+  splitAccountsByRole,
   updateBookingStatusWithTimeline,
+  validateBookingItems,
 } from './cargoLogic';
 import { convertAmount, convertToMmk, formatMoney, formatPricePair } from './currency';
 import { createSeedState } from '../data/seed';
@@ -163,3 +170,126 @@ test('getDeterministicAvatarIndex returns stable index within range', () => {
   assert.equal(a, b);
   assert.ok(a >= 0 && a < 6);
 });
+
+test('generateTrackingCode avoids collisions after bookings are deleted', () => {
+  const existing = ['DS-BKK261-0101', 'DS-BKK261-0104'];
+  const code = generateTrackingCode('BKK-2612A', 1, existing);
+  assert.equal(code, 'DS-BKK261-0105');
+  assert.ok(!existing.includes(code));
+});
+
+test('validateBookingItems rejects empty lists, blank names, zero/negative quantities, and negative rates', () => {
+  assert.equal(validateBookingItems([]).ok, false);
+  assert.equal(
+    validateBookingItems([
+      { id: 'i1', rateCardItemId: 'r1', itemType: '  ', unit: 'kg', quantity: 1, unitRate: 10, lineTotal: 10 },
+    ]).ok,
+    false,
+  );
+  assert.equal(
+    validateBookingItems([
+      { id: 'i1', rateCardItemId: 'r1', itemType: 'Shoes', unit: 'kg', quantity: 0, unitRate: 10, lineTotal: 0 },
+    ]).ok,
+    false,
+  );
+  assert.equal(
+    validateBookingItems([
+      { id: 'i1', rateCardItemId: 'r1', itemType: 'Shoes', unit: 'kg', quantity: 2, unitRate: -5, lineTotal: -10 },
+    ]).ok,
+    false,
+  );
+  assert.equal(
+    validateBookingItems([
+      { id: 'i1', rateCardItemId: 'r1', itemType: 'Shoes', unit: 'kg', quantity: 1.5, unitRate: 10, lineTotal: 15 },
+    ]).ok,
+    true,
+  );
+});
+
+test('canUserManageBooking allows edits only while status is booked', () => {
+  assert.equal(canUserManageBooking('booked'), true);
+  assert.equal(canUserManageBooking('received'), false);
+  assert.equal(canUserManageBooking('in_transit'), false);
+  assert.equal(canUserManageBooking('ready_for_pickup'), false);
+  assert.equal(canUserManageBooking('delivered'), false);
+});
+
+test('splitAccountsByRole separates admins and customers and filters by query', () => {
+  const seed = createSeedState();
+  const splitAll = splitAccountsByRole(seed.users);
+  assert.equal(splitAll.admins.length, 1);
+  assert.equal(splitAll.customers.length, 1);
+  assert.equal(splitAll.admins[0].role, 'admin');
+  assert.equal(splitAll.customers[0].role, 'user');
+
+  const splitFiltered = splitAccountsByRole(seed.users, 'htet');
+  assert.equal(splitFiltered.admins.length, 0);
+  assert.equal(splitFiltered.customers.length, 1);
+  assert.equal(splitFiltered.customers[0].email, 'user@dropswift.co');
+});
+
+test('canChangeAccountRole prevents self-demotion and removing last admin', () => {
+  const users = [
+    { id: 'a1', role: 'admin' as const },
+    { id: 'a2', role: 'admin' as const },
+    { id: 'u1', role: 'user' as const },
+  ];
+  assert.equal(canChangeAccountRole(users, 'a1', 'a1', 'user').ok, false);
+  assert.equal(canChangeAccountRole(users, 'a1', 'a2', 'user').ok, true);
+  assert.equal(canChangeAccountRole(users, 'a1', 'u1', 'admin').ok, true);
+
+  const singleAdmin = [{ id: 'a1', role: 'admin' as const }, { id: 'u1', role: 'user' as const }];
+  assert.equal(canChangeAccountRole(singleAdmin, 'a1', 'a1', 'user').ok, false);
+  assert.equal(canChangeAccountRole(singleAdmin, 'other', 'a1', 'user').ok, false);
+});
+
+test('paginateItems slices 20 per page and clamps out-of-range pages', () => {
+  const list = Array.from({ length: 45 }, (_, i) => i + 1);
+  const p1 = paginateItems(list, 1, 20);
+  assert.equal(p1.items.length, 20);
+  assert.equal(p1.startIndex, 1);
+  assert.equal(p1.endIndex, 20);
+  assert.equal(p1.totalPages, 3);
+  assert.equal(p1.hasPrev, false);
+  assert.equal(p1.hasNext, true);
+
+  const p2 = paginateItems(list, 2, 20);
+  assert.equal(p2.items[0], 21);
+  assert.equal(p2.items[19], 40);
+  assert.equal(p2.hasPrev, true);
+  assert.equal(p2.hasNext, true);
+
+  const p3 = paginateItems(list, 99, 20);
+  assert.equal(p3.page, 3);
+  assert.equal(p3.items.length, 5);
+  assert.equal(p3.startIndex, 41);
+  assert.equal(p3.endIndex, 45);
+  assert.equal(p3.hasNext, false);
+
+  const empty = paginateItems([], 1, 20);
+  assert.equal(empty.items.length, 0);
+  assert.equal(empty.startIndex, 0);
+  assert.equal(empty.endIndex, 0);
+  assert.equal(empty.totalPages, 1);
+});
+
+test('groupBookingsByTrip groups bookings by ordered trip and preserves orphaned bookings', () => {
+  const seed = createSeedState();
+  const orderedTrips = sortTripsByNearestDeparture(seed.trips);
+  const orphanBooking = { ...seed.bookings[0], id: 'orphan-1', tripId: 'missing-trip' };
+  const groups = groupBookingsByTrip([...seed.bookings, orphanBooking], orderedTrips);
+
+  assert.ok(groups.length >= 2);
+  // First group should correspond to earliest trip with bookings
+  const bkkGroup = groups.find((g) => g.tripId === 'trip-bkk-01')!;
+  assert.ok(bkkGroup);
+  assert.equal(bkkGroup.bookings.length, 2);
+  assert.equal(bkkGroup.totalItemsCount, 3);
+
+  // Orphaned booking appears at the end with trip: null
+  const lastGroup = groups[groups.length - 1];
+  assert.equal(lastGroup.tripId, 'missing-trip');
+  assert.equal(lastGroup.trip, null);
+  assert.equal(lastGroup.bookings.length, 1);
+});
+

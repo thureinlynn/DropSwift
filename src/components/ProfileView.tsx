@@ -15,6 +15,7 @@ import type { PackageBooking, UserGender } from '../types/domain';
 import { formatDateTime, formatShortDate } from '../utils/cargoLogic';
 import { formatMoney } from '../utils/currency';
 import { Avatar } from './Avatar';
+import { ModalPortal } from './ModalPortal';
 
 interface ProfileViewProps {
   onOpenAdmin: () => void;
@@ -472,17 +473,18 @@ export function ProfileView({
 
       {/* Receipt Detail Modal */}
       {receiptBooking && (
-        <div
-          className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] sm:items-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="receipt-title"
-          onClick={() => setReceiptBooking(null)}
-        >
+        <ModalPortal>
           <div
-            className="animate-sheet-up pb-safe max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="receipt-title"
+            onClick={() => setReceiptBooking(null)}
           >
+            <div
+              className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
               <div>
                 <p className="text-xs font-semibold text-[#0A7EA4] dark:text-sky-300">
@@ -586,8 +588,9 @@ export function ProfileView({
                 </ul>
               </div>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

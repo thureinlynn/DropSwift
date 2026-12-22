@@ -17,12 +17,14 @@ import type {
 } from '../types/domain';
 import {
   calculateBookingTotals,
+  canChangeAccountRole,
   generateRandomAvatarSeed,
   generateTrackingCode,
   getDeterministicAvatarIndex,
   performBulkDispatch,
   sortTripsByNearestDeparture,
   updateBookingStatusWithTimeline,
+  validateBookingItems,
 } from '../utils/cargoLogic';
 
 interface CreateBookingInput {
@@ -73,10 +75,12 @@ interface AppContextValue {
     recipientPhone: string;
     deliveryNotes?: string;
     items: PackageItem[];
-  }) => void;
+  }) => AuthResult;
+  deleteBooking: (bookingId: string) => AuthResult;
   updatePackageStatus: (bookingId: string, status: PackageStatus, location: string, note: string) => void;
   bulkDispatchTrip: (tripId: string) => { dispatchedCount: number; tripCode: string } | null;
   createAdminAccount: (input: { name: string; email: string; password: string; phone: string }) => AuthResult;
+  updateUserRole: (targetUserId: string, nextRole: 'user' | 'admin') => AuthResult;
   resetDemoData: () => Promise<void>;
 }
 
@@ -351,16 +355,21 @@ export function AppProvider({
     (input: CreateBookingInput): PackageBooking | null => {
       if (!currentUserId) return null;
       const trip = state.trips.find((t) => t.id === input.tripId);
-      if (!trip) return null;
+      if (!trip || trip.status === 'departed' || trip.status === 'arrived') return null;
       const facility = facilitiesById[trip.facilityId];
-      if (!facility || input.items.length === 0) return null;
+      if (!facility || !validateBookingItems(input.items).ok) return null;
+      if (!input.recipientName.trim() || !input.recipientPhone.trim()) return null;
 
       const effectiveFx = state.settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
       const totals = calculateBookingTotals(input.items, facility.currency, effectiveFx);
       const now = new Date().toISOString();
       const booking: PackageBooking = {
         id: `pkg-${Date.now()}`,
-        trackingCode: generateTrackingCode(trip.tripCode, state.bookings.length),
+        trackingCode: generateTrackingCode(
+          trip.tripCode,
+          state.bookings.length,
+          state.bookings.map((b) => b.trackingCode),
+        ),
         tripId: trip.id,
         facilityId: facility.id,
         userId: currentUserId,
@@ -393,7 +402,7 @@ export function AppProvider({
       }));
       return booking;
     },
-    [currentUserId, facilitiesById, persistState, state.bookings.length, state.settings.customFxToMmk, state.trips],
+    [currentUserId, facilitiesById, persistState, state.bookings, state.settings.customFxToMmk, state.trips],
   );
 
   const saveFacility = useCallback(
@@ -441,7 +450,22 @@ export function AppProvider({
         deliveryNotes?: string;
         items: PackageItem[];
       },
-    ) => {
+    ): AuthResult => {
+      if (!patch.recipientName.trim() || !patch.recipientPhone.trim()) {
+        return { ok: false, error: 'Recipient name and phone number are required.' };
+      }
+      const validation = validateBookingItems(patch.items);
+      if (!validation.ok) {
+        return { ok: false, error: validation.error || 'Invalid booking items.' };
+      }
+      const existing = state.bookings.find((b) => b.id === bookingId);
+      if (!existing) {
+        return { ok: false, error: 'Booking not found.' };
+      }
+      const isAdmin = currentUser?.role === 'admin';
+      if (!isAdmin && (existing.userId !== currentUserId || existing.status !== 'booked')) {
+        return { ok: false, error: 'Only bookings in Booked status can be edited.' };
+      }
       const now = new Date().toISOString();
       persistState((prev) => ({
         ...prev,
@@ -450,10 +474,10 @@ export function AppProvider({
           const totals = calculateBookingTotals(patch.items, b.currency, b.mmkFxRateSnapshot);
           return {
             ...b,
-            recipientName: patch.recipientName.trim() || b.recipientName,
-            recipientPhone: patch.recipientPhone.trim() || b.recipientPhone,
+            recipientName: patch.recipientName.trim(),
+            recipientPhone: patch.recipientPhone.trim(),
             deliveryNotes: patch.deliveryNotes?.trim() || undefined,
-            items: patch.items,
+            items: patch.items.map((item) => ({ ...item, itemType: item.itemType.trim() })),
             subtotal: totals.subtotal,
             handlingFee: totals.handlingFee,
             totalAmount: totals.totalAmount,
@@ -462,8 +486,28 @@ export function AppProvider({
           };
         }),
       }));
+      return { ok: true };
     },
-    [persistState],
+    [currentUser?.role, currentUserId, persistState, state.bookings],
+  );
+
+  const deleteBooking = useCallback(
+    (bookingId: string): AuthResult => {
+      const existing = state.bookings.find((b) => b.id === bookingId);
+      if (!existing) {
+        return { ok: false, error: 'Booking not found.' };
+      }
+      const isAdmin = currentUser?.role === 'admin';
+      if (!isAdmin && (existing.userId !== currentUserId || existing.status !== 'booked')) {
+        return { ok: false, error: 'Only bookings in Booked status can be cancelled.' };
+      }
+      persistState((prev) => ({
+        ...prev,
+        bookings: prev.bookings.filter((b) => b.id !== bookingId),
+      }));
+      return { ok: true };
+    },
+    [currentUser?.role, currentUserId, persistState, state.bookings],
   );
 
   const updatePackageStatus = useCallback(
@@ -533,6 +577,29 @@ export function AppProvider({
     [persistState, state.users],
   );
 
+  const updateUserRole = useCallback(
+    (targetUserId: string, nextRole: 'user' | 'admin'): AuthResult => {
+      if (!currentUser || currentUser.role !== 'admin') {
+        return { ok: false, error: 'Only administrators can change account roles.' };
+      }
+      const check = canChangeAccountRole(state.users, currentUser.id, targetUserId, nextRole);
+      if (!check.ok) {
+        return { ok: false, error: check.error };
+      }
+      let updated: UserAccount | undefined;
+      persistState((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => {
+          if (u.id !== targetUserId) return u;
+          updated = { ...u, role: nextRole };
+          return updated;
+        }),
+      }));
+      return { ok: true, user: updated };
+    },
+    [currentUser, persistState, state.users],
+  );
+
   const resetDemoData = useCallback(async () => {
     const reset = await repoRef.current.resetState();
     setState(reset);
@@ -561,9 +628,11 @@ export function AppProvider({
       saveFacility,
       saveTrip,
       updateBookingDetails,
+      deleteBooking,
       updatePackageStatus,
       bulkDispatchTrip,
       createAdminAccount,
+      updateUserRole,
       resetDemoData,
     }),
     [
@@ -586,9 +655,11 @@ export function AppProvider({
       saveFacility,
       saveTrip,
       updateBookingDetails,
+      deleteBooking,
       updatePackageStatus,
       bulkDispatchTrip,
       createAdminAccount,
+      updateUserRole,
       resetDemoData,
     ],
   );

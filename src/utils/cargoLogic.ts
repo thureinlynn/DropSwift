@@ -174,11 +174,179 @@ export function updateBookingStatusWithTimeline(
   };
 }
 
-export function generateTrackingCode(tripCode: string, existingCount: number): string {
+export function generateTrackingCode(
+  tripCode: string,
+  existingCount: number,
+  existingCodes: string[] = [],
+): string {
   const prefix = tripCode.replace(/[^A-Z0-9]/gi, '').slice(0, 6).toUpperCase() || 'DS';
-  const seq = String(existingCount + 101).padStart(4, '0');
-  return `DS-${prefix}-${seq}`;
+  const used = new Set(existingCodes.map((c) => c.toUpperCase()));
+  let seqNum = existingCount + 101;
+  for (const code of existingCodes) {
+    const parts = code.split('-');
+    const tail = Number.parseInt(parts[parts.length - 1] || '', 10);
+    if (Number.isFinite(tail) && tail >= seqNum) {
+      seqNum = tail + 1;
+    }
+  }
+  let candidate = `DS-${prefix}-${String(seqNum).padStart(4, '0')}`;
+  while (used.has(candidate.toUpperCase())) {
+    seqNum += 1;
+    candidate = `DS-${prefix}-${String(seqNum).padStart(4, '0')}`;
+  }
+  return candidate;
 }
+
+export function canUserManageBooking(status: PackageStatus): boolean {
+  return status === 'booked';
+}
+
+export function validateBookingItems(items: PackageItem[]): {
+  ok: boolean;
+  error?: string;
+} {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { ok: false, error: 'Add at least one item.' };
+  }
+  for (const item of items) {
+    if (!item.itemType.trim()) {
+      return { ok: false, error: 'Every item needs a category or name.' };
+    }
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+      return { ok: false, error: 'Every item quantity must be greater than 0.' };
+    }
+    if (!Number.isFinite(item.unitRate) || item.unitRate < 0) {
+      return { ok: false, error: 'Unit rate cannot be negative.' };
+    }
+  }
+  return { ok: true };
+}
+
+export function splitAccountsByRole<
+  T extends { role: 'user' | 'admin'; name: string; email: string; phone?: string; city?: string },
+>(users: T[], query: string = ''): { admins: T[]; customers: T[] } {
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? users.filter(
+        (u) =>
+          u.name.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          (u.phone || '').toLowerCase().includes(q) ||
+          (u.city || '').toLowerCase().includes(q),
+      )
+    : users;
+
+  const admins = filtered.filter((u) => u.role === 'admin');
+  const customers = filtered.filter((u) => u.role === 'user');
+  return { admins, customers };
+}
+
+export function canChangeAccountRole<T extends { id: string; role: 'user' | 'admin' }>(
+  users: T[],
+  actingAdminId: string,
+  targetUserId: string,
+  nextRole: 'user' | 'admin',
+): { ok: boolean; error?: string } {
+  const target = users.find((u) => u.id === targetUserId);
+  if (!target) return { ok: false, error: 'Account not found.' };
+  if (target.role === nextRole) return { ok: true };
+  if (target.id === actingAdminId && nextRole === 'user') {
+    return { ok: false, error: 'You cannot demote your own active admin session.' };
+  }
+  if (target.role === 'admin' && nextRole === 'user') {
+    const adminCount = users.filter((u) => u.role === 'admin').length;
+    if (adminCount <= 1) {
+      return { ok: false, error: 'At least one administrator account must remain active.' };
+    }
+  }
+  return { ok: true };
+}
+
+export interface PaginationResult<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  startIndex: number;
+  endIndex: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+}
+
+export function paginateItems<T>(
+  items: T[],
+  requestedPage: number,
+  pageSize: number = 20,
+): PaginationResult<T> {
+  const safePageSize = Math.max(1, Math.floor(pageSize) || 20);
+  const totalItems = items.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize));
+  const safePage = Math.min(Math.max(1, Math.floor(requestedPage) || 1), totalPages);
+  const start = (safePage - 1) * safePageSize;
+  const slice = items.slice(start, start + safePageSize);
+  return {
+    items: slice,
+    page: safePage,
+    pageSize: safePageSize,
+    totalItems,
+    totalPages,
+    startIndex: totalItems === 0 ? 0 : start + 1,
+    endIndex: totalItems === 0 ? 0 : start + slice.length,
+    hasPrev: safePage > 1,
+    hasNext: safePage < totalPages,
+  };
+}
+
+export interface TripBookingGroup {
+  tripId: string;
+  trip: ShipmentTrip | null;
+  bookings: PackageBooking[];
+  totalItemsCount: number;
+}
+
+export function groupBookingsByTrip(
+  bookings: PackageBooking[],
+  orderedTrips: ShipmentTrip[],
+): TripBookingGroup[] {
+  const byTrip = new Map<string, PackageBooking[]>();
+  for (const b of bookings) {
+    const list = byTrip.get(b.tripId);
+    if (list) {
+      list.push(b);
+    } else {
+      byTrip.set(b.tripId, [b]);
+    }
+  }
+
+  const groups: TripBookingGroup[] = [];
+  const seen = new Set<string>();
+
+  for (const trip of orderedTrips) {
+    const list = byTrip.get(trip.id);
+    if (!list || list.length === 0) continue;
+    seen.add(trip.id);
+    groups.push({
+      tripId: trip.id,
+      trip,
+      bookings: list,
+      totalItemsCount: list.reduce((sum, b) => sum + b.items.length, 0),
+    });
+  }
+
+  for (const [tripId, list] of byTrip.entries()) {
+    if (seen.has(tripId)) continue;
+    groups.push({
+      tripId,
+      trip: null,
+      bookings: list,
+      totalItemsCount: list.reduce((sum, b) => sum + b.items.length, 0),
+    });
+  }
+
+  return groups;
+}
+
 
 export function hashString(seed: string): number {
   let h = 2166136261;

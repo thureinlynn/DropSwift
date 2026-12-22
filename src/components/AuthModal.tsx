@@ -3,6 +3,7 @@ import { User, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
 import { BrandLogo } from './BrandLogo';
+import { ModalPortal } from './ModalPortal';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -86,17 +87,18 @@ export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps
   };
 
   return (
-    <div
-      className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="auth-modal-title"
-      onClick={onClose}
-    >
+    <ModalPortal>
       <div
-        className="animate-sheet-up pb-safe max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl sm:p-6"
-        onClick={(e) => e.stopPropagation()}
+        className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-modal-title"
+        onClick={onClose}
       >
+        <div
+          className="animate-sheet-up pb-safe max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl sm:p-6"
+          onClick={(e) => e.stopPropagation()}
+        >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-700 sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -292,7 +294,8 @@ export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps
         <p className="mt-3 text-center text-[11px] text-slate-400 dark:text-slate-500">
           {t('randomAvatarNote')}
         </p>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }
