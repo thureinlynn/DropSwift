@@ -1,0 +1,400 @@
+import { useMemo, useState } from 'react';
+import { ArrowLeft, CheckCircle2, ChevronRight, Package, Plane } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { useI18n } from '../i18n/translations';
+import type { PackageBooking, PackageStatus } from '../types/domain';
+import {
+  formatDateTime,
+  formatShortDate,
+  STATUS_SEQUENCE,
+} from '../utils/cargoLogic';
+import { formatMoney, formatPricePair } from '../utils/currency';
+
+const STATUS_TEXT_COLOR: Record<PackageStatus, string> = {
+  booked: 'text-slate-600 dark:text-slate-400',
+  received: 'text-[#0A7EA4] dark:text-sky-300',
+  in_transit: 'text-[#F26430] dark:text-[#FF8C3B]',
+  ready_for_pickup: 'text-teal-700 dark:text-teal-300',
+  delivered: 'text-emerald-700 dark:text-emerald-300',
+};
+
+const FACILITY_IATA: Record<string, string> = {
+  'fac-th': 'BKK',
+  'fac-sg': 'SIN',
+  'fac-cn': 'CAN',
+  'fac-jp': 'TYO',
+  'fac-kr': 'ICN',
+  'fac-us': 'LAX',
+  'fac-eu': 'FRA',
+};
+
+interface PackagesViewProps {
+  onExploreTrips: () => void;
+}
+
+export function PackagesView({ onExploreTrips }: PackagesViewProps) {
+  const { currentUser, state, facilitiesById } = useApp();
+  const { t, packageStatusLabel } = useI18n();
+  const [statusFilter, setStatusFilter] = useState<'all' | PackageStatus>('all');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const userBookings = useMemo(() => {
+    if (!currentUser) return [];
+    return state.bookings
+      .filter((b) => b.userId === currentUser.id)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [currentUser, state.bookings]);
+
+  const filteredBookings = useMemo(() => {
+    if (statusFilter === 'all') return userBookings;
+    return userBookings.filter((b) => b.status === statusFilter);
+  }, [statusFilter, userBookings]);
+
+  const selectedBooking: PackageBooking | undefined = selectedId
+    ? userBookings.find((b) => b.id === selectedId)
+    : undefined;
+
+  if (selectedBooking) {
+    const trip = state.trips.find((tTrip) => tTrip.id === selectedBooking.tripId);
+    const facility = facilitiesById[selectedBooking.facilityId];
+    const originIata = (facility && FACILITY_IATA[facility.id]) || 'HUB';
+    const subtotalPair = formatPricePair(
+      selectedBooking.subtotal,
+      selectedBooking.currency,
+      selectedBooking.mmkFxRateSnapshot,
+      state.settings,
+    );
+    const feePair = formatPricePair(
+      selectedBooking.handlingFee,
+      selectedBooking.currency,
+      selectedBooking.mmkFxRateSnapshot,
+      state.settings,
+    );
+    const totalPair = formatPricePair(
+      selectedBooking.totalAmount,
+      selectedBooking.currency,
+      selectedBooking.mmkFxRateSnapshot,
+      state.settings,
+    );
+    const currentStageIndex = STATUS_SEQUENCE.indexOf(selectedBooking.status);
+
+    return (
+      <div className="animate-view-enter space-y-4 px-4 py-4 md:px-6 md:py-6">
+        <button
+          type="button"
+          onClick={() => setSelectedId(null)}
+          className="pressable inline-flex min-h-[40px] items-center gap-1.5 text-sm font-bold text-[#0B3C5D] hover:text-[#F26430] dark:text-sky-300 dark:hover:text-[#FF8C3B]"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          {t('backToPackages')}
+        </button>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+          <div className="space-y-4 lg:col-span-5">
+            {/* Boarding-pass header summary */}
+            <section className="overflow-hidden rounded-[24px] bg-gradient-to-br from-[#072942] via-[#0B3C5D] to-[#0A7EA4] p-5 text-white shadow-[0_12px_28px_rgba(11,60,93,0.18)] dark:border dark:border-sky-300/15">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-mono text-xs font-medium text-[#7DD3FC] tabular-nums">
+                    {selectedBooking.trackingCode}
+                  </p>
+                  <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight">
+                    {originIata} → RGN
+                  </h1>
+                  <p className="text-xs text-sky-100">
+                    {facility?.city || trip?.originCity || 'Origin'} · {trip?.tripCode || '—'}
+                    {trip ? ` · ${formatShortDate(trip.departureDate)}` : ''}
+                  </p>
+                </div>
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F26430] px-3 py-1 text-[11px] font-bold text-white">
+                  {packageStatusLabel(selectedBooking.status)}
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-3.5 text-xs">
+                <div>
+                  <span className="text-sky-200/80">{t('recipient')}</span>
+                  <p className="mt-0.5 font-bold text-white">{selectedBooking.recipientName}</p>
+                  <p className="font-mono text-sky-100 tabular-nums">{selectedBooking.recipientPhone}</p>
+                </div>
+                <div>
+                  <span className="text-sky-200/80">{t('bookedOn')}</span>
+                  <p className="mt-0.5 font-mono font-semibold text-white tabular-nums">
+                    {formatShortDate(selectedBooking.createdAt)}
+                  </p>
+                  <p className="truncate text-sky-100/90">{facility?.name}</p>
+                </div>
+              </div>
+
+              {selectedBooking.deliveryNotes && (
+                <div className="mt-3 rounded-xl bg-white/10 px-3 py-2 text-xs text-sky-50">
+                  {t('notePrefix')} {selectedBooking.deliveryNotes}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className="space-y-4 lg:col-span-7">
+            {/* Flight-Path Progress Tracker & Timeline */}
+            <section className="rounded-[22px] border border-[#0B3C5D]/10 bg-white p-4 shadow-[0_4px_16px_rgba(11,60,93,0.04)] dark:border-sky-300/12 dark:bg-[#0D2134]">
+              <h2 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+                {t('flightParcelTimeline')}
+              </h2>
+
+              {/* Connected Flight-Path Nodes */}
+              <div className="relative mt-4 flex items-start justify-between">
+                <div className="absolute top-3 right-4 left-4 h-0.5 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+                <div
+                  className="absolute top-3 left-4 h-0.5 bg-[#0A7EA4] transition-all"
+                  style={{
+                    width: `${(Math.max(0, currentStageIndex) / (STATUS_SEQUENCE.length - 1)) * 88}%`,
+                  }}
+                  aria-hidden="true"
+                />
+                {STATUS_SEQUENCE.map((step, idx) => {
+                  const isCompleted = idx < currentStageIndex;
+                  const isCurrent = idx === currentStageIndex;
+                  const shortStepLabel =
+                    step === 'ready_for_pickup'
+                      ? t('shortPickup')
+                      : step === 'in_transit'
+                        ? t('shortTransit')
+                        : packageStatusLabel(step).split(' ')[0];
+                  return (
+                    <div key={step} className="relative z-10 flex w-1/5 flex-col items-center text-center">
+                      <div
+                        className={`flex h-6 w-6 items-center justify-center rounded-full border-2 ${
+                          isCurrent
+                            ? 'border-[#F26430] bg-[#F26430] text-white shadow-xs'
+                            : isCompleted
+                              ? 'border-[#0A7EA4] bg-[#0A7EA4] text-white'
+                              : 'border-slate-200 bg-white text-slate-300 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-600'
+                        }`}
+                      >
+                        {isCurrent ? (
+                          <Plane className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        )}
+                      </div>
+                      <p
+                        className={`mt-1.5 text-[10px] leading-tight ${
+                          isCurrent
+                            ? 'font-bold text-[#F26430] dark:text-[#FF8C3B]'
+                            : isCompleted
+                              ? 'font-semibold text-[#0B3C5D] dark:text-slate-200'
+                              : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {shortStepLabel}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <ol className="mt-5 space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+                {[...selectedBooking.timeline].reverse().map((event, idx) => (
+                  <li key={`${event.status}-${event.timestamp}-${idx}`} className="relative flex gap-3">
+                    <div className="flex flex-col items-center">
+                      <div
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                          idx === 0
+                            ? 'bg-[#F26430] text-white'
+                            : 'bg-[#E9F5FA] text-[#0A7EA4] dark:bg-sky-950/70 dark:text-sky-300'
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </div>
+                      {idx < selectedBooking.timeline.length - 1 && (
+                        <div className="mt-1 h-full w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+                      )}
+                    </div>
+                    <div className="min-w-0 pb-2">
+                      <p className="text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+                        {packageStatusLabel(event.status)}
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">{event.note}</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
+                        {formatDateTime(event.timestamp)} · {event.location}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
+
+            {/* Items & Fee Breakdown */}
+            <section className="rounded-[22px] border border-[#0B3C5D]/10 bg-white p-4 shadow-[0_4px_16px_rgba(11,60,93,0.04)] dark:border-sky-300/12 dark:bg-[#0D2134]">
+              <h2 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+                {t('itemsFeeBreakdown')}
+              </h2>
+              <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+                {selectedBooking.items.map((item) => (
+                  <div key={item.id} className="flex items-start justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {item.itemType}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {item.quantity} {item.unit} × {formatMoney(item.unitRate, selectedBooking.currency)}
+                        {item.description ? ` · ${item.description}` : ''}
+                      </p>
+                    </div>
+                    <p className="shrink-0 font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-sky-300">
+                      {formatMoney(item.lineTotal, selectedBooking.currency)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-sm dark:border-slate-800">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                  <span>{t('subtotal')}</span>
+                  <span className="font-mono tabular-nums">{subtotalPair.primary}</span>
+                </div>
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                  <span>{t('handlingFee')}</span>
+                  <span className="font-mono tabular-nums">{feePair.primary}</span>
+                </div>
+                <div className="flex items-baseline justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+                  <span className="font-bold text-[#0B3C5D] dark:text-slate-100">
+                    {t('totalLabel')} ({selectedBooking.currency})
+                  </span>
+                  <div className="text-right">
+                    <p className="font-mono text-base font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
+                      {totalPair.primary}
+                    </p>
+                    {state.settings.showMmkEquivalent && (
+                      <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                        ≈ {formatMoney(selectedBooking.totalMmkSnapshot, 'MMK')} {t('snapshotSuffix')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="animate-view-enter space-y-4 px-4 py-4 md:px-6 md:py-6">
+      <div>
+        <h1 className="font-display text-2xl font-extrabold text-[#0B3C5D] dark:text-slate-100">
+          {t('navMyPackages')}
+        </h1>
+        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          {userBookings.length}{' '}
+          {userBookings.length === 1 ? t('shipmentsTrackedSingle') : t('shipmentsTrackedPlural')}
+        </p>
+      </div>
+
+      {/* Interactive status filter tabs */}
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        {(['all', ...STATUS_SEQUENCE] as const).map((status) => {
+          const isActive = statusFilter === status;
+          const label = status === 'all' ? t('statusAll') : packageStatusLabel(status);
+          return (
+            <button
+              key={status}
+              type="button"
+              onClick={() => setStatusFilter(status)}
+              className={`pressable min-h-[38px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-bold ${
+                isActive
+                  ? 'bg-[#0B3C5D] text-white dark:bg-[#0A7EA4]'
+                  : 'border border-[#0B3C5D]/12 bg-white text-slate-600 hover:bg-[#E9F5FA] hover:text-[#0B3C5D] dark:border-sky-300/15 dark:bg-[#0D2134] dark:text-slate-300 dark:hover:bg-[#122C44]'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {filteredBookings.length === 0 ? (
+        <div className="rounded-3xl border border-[#0B3C5D]/10 bg-white p-8 text-center dark:border-sky-300/12 dark:bg-[#0D2134]">
+          <Package className="mx-auto h-8 w-8 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+          <h2 className="mt-3 font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+            {userBookings.length === 0 ? t('noPackagesTitle') : t('noPackagesFilteredTitle')}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {userBookings.length === 0 ? t('noPackagesSubtitle') : t('noPackagesFilteredSubtitle')}
+          </p>
+          {userBookings.length === 0 && (
+            <button
+              type="button"
+              onClick={onExploreTrips}
+              className="pressable mt-4 min-h-[42px] rounded-full bg-[#F26430] px-5 text-xs font-bold text-white hover:bg-[#DC501F]"
+            >
+              {t('browseDepartures')}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+          {filteredBookings.map((booking) => {
+            const trip = state.trips.find((tTrip) => tTrip.id === booking.tripId);
+            const facility = facilitiesById[booking.facilityId];
+            const originIata = (facility && FACILITY_IATA[facility.id]) || 'HUB';
+            const totalPair = formatPricePair(
+              booking.totalAmount,
+              booking.currency,
+              booking.mmkFxRateSnapshot,
+              state.settings,
+            );
+            return (
+              <button
+                key={booking.id}
+                type="button"
+                onClick={() => setSelectedId(booking.id)}
+                className="card-interactive block w-full overflow-hidden rounded-[22px] border border-[#0B3C5D]/10 bg-white text-left shadow-[0_4px_14px_rgba(11,60,93,0.04)] hover:border-[#0A7EA4]/40 hover:shadow-[0_10px_24px_rgba(11,60,93,0.08)] dark:border-sky-300/12 dark:bg-[#0D2134]"
+              >
+                <div className="p-4">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono font-semibold text-[#0A7EA4] tabular-nums dark:text-sky-300">
+                      {booking.trackingCode}
+                    </span>
+                    <span className={`font-bold ${STATUS_TEXT_COLOR[booking.status]}`}>
+                      {packageStatusLabel(booking.status)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-2 font-display text-lg font-extrabold text-[#0B3C5D] dark:text-white">
+                        {originIata}
+                        <Plane className="h-3.5 w-3.5 text-[#F26430]" aria-hidden="true" />
+                        RGN
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                        {booking.items.length}{' '}
+                        {booking.items.length === 1 ? t('itemSingle') : t('itemPlural')} ·{' '}
+                        {trip?.tripCode || t('scheduledFallback')}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="text-right">
+                        <p className="font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-sky-200">
+                          {totalPair.primary}
+                        </p>
+                        {totalPair.mmkEquivalent && (
+                          <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                            {totalPair.mmkEquivalent}
+                          </p>
+                        )}
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                    </div>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

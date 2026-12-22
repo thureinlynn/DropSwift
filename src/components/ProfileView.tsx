@@ -1,0 +1,594 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  FileText,
+  KeyRound,
+  LogOut,
+  MapPin,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { getCitiesForCountry, LOCATION_COUNTRIES } from '../data/locations';
+import { useI18n } from '../i18n/translations';
+import type { PackageBooking, UserGender } from '../types/domain';
+import { formatDateTime, formatShortDate } from '../utils/cargoLogic';
+import { formatMoney } from '../utils/currency';
+import { Avatar } from './Avatar';
+
+interface ProfileViewProps {
+  onOpenAdmin: () => void;
+  onSignedOut: () => void;
+}
+
+export function ProfileView({
+  onOpenAdmin,
+  onSignedOut,
+}: ProfileViewProps) {
+  const {
+    currentUser,
+    state,
+    facilitiesById,
+    updateCurrentProfile,
+    changePassword,
+    signOut,
+  } = useApp();
+  const { t, packageStatusLabel } = useI18n();
+
+  const [name, setName] = useState(currentUser?.name || '');
+  const [phone, setPhone] = useState(currentUser?.phone || '');
+  const [gender, setGender] = useState<UserGender>(currentUser?.gender || 'other');
+  const [country, setCountry] = useState(currentUser?.country || 'Myanmar');
+  const [city, setCity] = useState(currentUser?.city || 'Yangon');
+  const [savedFeedback, setSavedFeedback] = useState(false);
+  const [receiptBooking, setReceiptBooking] = useState<PackageBooking | null>(null);
+
+  // Change password state (strictly for email sign-up users)
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSaved, setPasswordSaved] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    setName(currentUser.name || '');
+    setPhone(currentUser.phone || '');
+    setGender(currentUser.gender || 'other');
+    const nextCountry = currentUser.country || 'Myanmar';
+    setCountry(nextCountry);
+    const countryCities = getCitiesForCountry(nextCountry);
+    setCity(currentUser.city || countryCities[0] || '');
+  }, [currentUser]);
+
+  const pastOrders = useMemo(() => {
+    if (!currentUser) return [];
+    return state.bookings
+      .filter((b) => b.userId === currentUser.id)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [currentUser, state.bookings]);
+
+  if (!currentUser) return null;
+
+  const genderOptions: { value: UserGender; label: string }[] = [
+    { value: 'male', label: t('genderMale') },
+    { value: 'female', label: t('genderFemale') },
+    { value: 'other', label: t('genderOther') },
+  ];
+
+  const availableCities = getCitiesForCountry(country);
+
+  const handleCountryChange = (nextCountry: string) => {
+    setCountry(nextCountry);
+    const nextCities = getCitiesForCountry(nextCountry);
+    setCity(nextCities.length > 0 ? nextCities[0] : '');
+  };
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateCurrentProfile({
+      name,
+      phone,
+      gender,
+      country,
+      city,
+    });
+    setSavedFeedback(true);
+    setTimeout(() => setSavedFeedback(false), 2200);
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSaved(false);
+    if (newPassword !== confirmPassword) {
+      setPasswordError(t('passwordMismatch'));
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      const res = await changePassword(currentPassword, newPassword);
+      if (!res.ok) {
+        setPasswordError(res.error || 'Could not update password.');
+        return;
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordSaved(true);
+      setTimeout(() => setPasswordSaved(false), 2600);
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    onSignedOut();
+  };
+
+  const locationSummary = [currentUser.city, currentUser.country].filter(Boolean).join(', ');
+  const genderLabel =
+    genderOptions.find((opt) => opt.value === (currentUser.gender || 'other'))?.label || t('genderOther');
+
+  return (
+    <div className="animate-view-enter px-4 py-4 md:px-6 md:py-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+        <div className="space-y-4 lg:col-span-5">
+          {/* Ocean → Cerulean Identity Card (Avatar assigned randomly, non-editable) */}
+          <section className="overflow-hidden rounded-[24px] border border-[#0B3C5D]/10 bg-white shadow-[0_6px_20px_rgba(11,60,93,0.06)] dark:border-sky-300/12 dark:bg-[#0D2134]">
+            <div className="bg-gradient-to-r from-[#072942] via-[#0B3C5D] to-[#0A7EA4] p-5 text-white">
+              <div className="flex items-center gap-4">
+                <Avatar
+                  name={currentUser.name}
+                  seed={currentUser.avatarSeed}
+                  presetIndex={currentUser.avatarPresetIndex}
+                  size={68}
+                  className="border-2 border-white/85 bg-white shadow-xs"
+                />
+                <div className="min-w-0 flex-1">
+                  <h1 className="truncate font-display text-lg font-extrabold text-white">
+                    {currentUser.name}
+                  </h1>
+                  <p className="truncate text-xs text-sky-100">{currentUser.email}</p>
+                  <p className="mt-1 text-xs font-semibold text-[#FF8C3B]">
+                    {currentUser.role === 'admin' ? t('roleAdmin') : t('roleMember')} ·{' '}
+                    {currentUser.authProvider === 'google' ? t('providerGoogle') : t('providerEmail')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3 text-xs text-sky-100">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-[#FF8C3B]" aria-hidden="true" />
+                  {locationSummary || t('locationNotSet')}
+                </span>
+                <span className="font-semibold text-white/90">{genderLabel}</span>
+              </div>
+            </div>
+          </section>
+
+          {/* Admin Console Launcher (strictly shown only if logged-in user has admin role) */}
+          {currentUser.role === 'admin' && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="pressable flex min-h-[58px] w-full items-center justify-between rounded-[22px] bg-[#F26430] px-4 text-left text-white shadow-[0_8px_20px_rgba(242,100,48,0.28)] hover:bg-[#DC501F]"
+            >
+              <div className="flex items-center gap-3">
+                <ShieldCheck className="h-5 w-5 text-white" aria-hidden="true" />
+                <div>
+                  <p className="font-display text-sm font-extrabold">{t('openAdminConsole')}</p>
+                  <p className="text-xs text-orange-50">{t('openAdminSub')}</p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-white">{t('manageArrow')}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-4 lg:col-span-7">
+          {/* Account Details Form */}
+          <form
+            onSubmit={handleSaveProfile}
+            className="space-y-3.5 rounded-[22px] border border-[#0B3C5D]/10 bg-white p-4 shadow-[0_4px_14px_rgba(11,60,93,0.04)] dark:border-sky-300/12 dark:bg-[#0D2134]"
+          >
+            <h2 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+              {t('accountDetails')}
+            </h2>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="prof-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {t('fullName')}
+                </label>
+                <input
+                  id="prof-name"
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label htmlFor="prof-phone" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {t('phoneNumber')}
+                </label>
+                <input
+                  id="prof-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            {/* Gender Selector */}
+            <div>
+              <span className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                {t('gender')}
+              </span>
+              <div role="radiogroup" aria-label={t('gender')} className="mt-1.5 grid grid-cols-3 gap-2">
+                {genderOptions.map((opt) => {
+                  const isSelected = gender === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => setGender(opt.value)}
+                      className={`pressable min-h-[40px] rounded-xl border text-xs font-bold ${
+                        isSelected
+                          ? 'border-[#0B3C5D] bg-[#0B3C5D] text-white shadow-xs dark:border-[#0A7EA4] dark:bg-[#0A7EA4]'
+                          : 'border-slate-200 bg-[#F8FBFD] text-slate-700 hover:border-[#0A7EA4]/40 hover:bg-[#E9F5FA] dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-300 dark:hover:bg-[#122C44]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Current Country & City */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="prof-country" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {t('currentCountry')}
+                </label>
+                <select
+                  id="prof-country"
+                  value={country}
+                  onChange={(e) => handleCountryChange(e.target.value)}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100"
+                >
+                  {LOCATION_COUNTRIES.map((item) => (
+                    <option key={item.country} value={item.country}>
+                      {item.country}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="prof-city" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {t('currentCity')}
+                </label>
+                {availableCities.length > 0 ? (
+                  <select
+                    id="prof-city"
+                    value={availableCities.includes(city) ? city : availableCities[0]}
+                    onChange={(e) => setCity(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100"
+                  >
+                    {availableCities.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="prof-city"
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder={t('enterCityPlaceholder')}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100"
+                  />
+                )}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="pressable inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0B3C5D] text-sm font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086A8B]"
+            >
+              {savedFeedback ? (
+                <>
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  {t('profileSaved')}
+                </>
+              ) : (
+                t('saveChanges')
+              )}
+            </button>
+          </form>
+
+          {/* Password Change Setting (strictly for email sign-up users) */}
+          {currentUser.authProvider === 'email' && (
+            <form
+              onSubmit={handleChangePassword}
+              className="space-y-3 rounded-[22px] border border-[#0B3C5D]/10 bg-white p-4 shadow-[0_4px_14px_rgba(11,60,93,0.04)] dark:border-sky-300/12 dark:bg-[#0D2134]"
+            >
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#0A7EA4] dark:text-sky-300" aria-hidden="true" />
+                <h2 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+                  {t('changePassword')}
+                </h2>
+              </div>
+
+              <div>
+                <label htmlFor="prof-curr-pw" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {t('currentPassword')}
+                </label>
+                <input
+                  id="prof-curr-pw"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder={t('enterCurrentPassword')}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100 dark:placeholder:text-slate-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="prof-new-pw" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {t('newPassword')}
+                  </label>
+                  <input
+                    id="prof-new-pw"
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder={t('min6Chars')}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100 dark:placeholder:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prof-confirm-pw" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {t('confirmNewPassword')}
+                  </label>
+                  <input
+                    id="prof-confirm-pw"
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder={t('reenterNewPassword')}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-[#0A7EA4] focus:outline-none focus:ring-2 focus:ring-[#0A7EA4]/15 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100 dark:placeholder:text-slate-500"
+                  />
+                </div>
+              </div>
+
+              {passwordError && (
+                <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800/40 dark:bg-red-950/50 dark:text-red-300">
+                  {passwordError}
+                </p>
+              )}
+
+              {passwordSaved && (
+                <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 dark:border-emerald-700/40 dark:bg-emerald-950/50 dark:text-emerald-300">
+                  {t('passwordUpdated')}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={changingPassword}
+                className="pressable inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#0B3C5D]/20 bg-[#E9F5FA] text-sm font-bold text-[#0B3C5D] hover:bg-[#0B3C5D] hover:text-white disabled:opacity-60 dark:border-sky-400/20 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-[#0A7EA4] dark:hover:text-white"
+              >
+                {changingPassword ? t('updating') : t('updatePassword')}
+              </button>
+            </form>
+          )}
+
+          {/* Receipts & Order Audit Log */}
+          <section className="rounded-[22px] border border-[#0B3C5D]/10 bg-white p-4 shadow-[0_4px_14px_rgba(11,60,93,0.04)] dark:border-sky-300/12 dark:bg-[#0D2134]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+                {t('orderReceiptsAudit')}
+              </h2>
+              <span className="font-mono text-xs font-semibold text-[#0A7EA4] tabular-nums dark:text-sky-300">
+                {pastOrders.length}
+              </span>
+            </div>
+
+            {pastOrders.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+                {t('noReceiptsYet')}
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+                {pastOrders.map((order) => {
+                  const facility = facilitiesById[order.facilityId];
+                  return (
+                    <button
+                      key={order.id}
+                      type="button"
+                      onClick={() => setReceiptBooking(order)}
+                      aria-label={`${t('viewReceipt')} ${order.trackingCode}`}
+                      className="pressable flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl px-1.5 py-2.5 text-left hover:bg-[#F4F8FB] dark:hover:bg-[#122C44]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <FileText className="h-4 w-4 shrink-0 text-[#0A7EA4] dark:text-sky-300" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <p className="truncate font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-slate-100">
+                            {order.trackingCode}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            {formatShortDate(order.createdAt)} · {facility?.city || 'Hub'} · {packageStatusLabel(order.status)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-sky-200">
+                          {formatMoney(order.totalAmount, order.currency)}
+                        </p>
+                        <p className="text-[10px] font-semibold text-[#F26430] dark:text-[#FF8C3B]">
+                          {t('viewReceipt')}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Sign Out */}
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="pressable flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white text-sm font-bold text-red-700 hover:bg-red-50 dark:border-red-900/40 dark:bg-[#0D2134] dark:text-red-400 dark:hover:bg-red-950/30"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            {t('signOut')}
+          </button>
+        </div>
+      </div>
+
+      {/* Receipt Detail Modal */}
+      {receiptBooking && (
+        <div
+          className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receipt-title"
+          onClick={() => setReceiptBooking(null)}
+        >
+          <div
+            className="animate-sheet-up pb-safe max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div>
+                <p className="text-xs font-semibold text-[#0A7EA4] dark:text-sky-300">
+                  {t('receiptTitle')}
+                </p>
+                <h3 id="receipt-title" className="font-mono text-base font-bold text-[#0B3C5D] tabular-nums dark:text-white">
+                  {receiptBooking.trackingCode}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptBooking(null)}
+                aria-label="Close receipt"
+                className="pressable flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-3 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-slate-500 dark:text-slate-400">{t('issued')}</span>
+                  <p className="font-mono text-slate-800 tabular-nums dark:text-slate-200">
+                    {formatDateTime(receiptBooking.createdAt)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-500 dark:text-slate-400">{t('currentStatus')}</span>
+                  <p className="font-bold text-[#F26430] dark:text-[#FF8C3B]">
+                    {packageStatusLabel(receiptBooking.status)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-500 dark:text-slate-400">{t('recipient')}</span>
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    {receiptBooking.recipientName}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-500 dark:text-slate-400">{t('fxSnapshot')}</span>
+                  <p className="font-mono text-slate-800 tabular-nums dark:text-slate-200">
+                    1 {receiptBooking.currency} = {receiptBooking.mmkFxRateSnapshot} MMK
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                {receiptBooking.items.map((item) => (
+                  <div key={item.id} className="flex justify-between gap-2">
+                    <span className="text-slate-700 dark:text-slate-300">
+                      {item.itemType} ({item.quantity} {item.unit})
+                    </span>
+                    <span className="font-mono text-slate-900 tabular-nums dark:text-slate-100">
+                      {formatMoney(item.lineTotal, receiptBooking.currency)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <span>{t('subtotal')}</span>
+                  <span className="font-mono tabular-nums">
+                    {formatMoney(receiptBooking.subtotal, receiptBooking.currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                  <span>{t('handlingFee')}</span>
+                  <span className="font-mono tabular-nums">
+                    {formatMoney(receiptBooking.handlingFee, receiptBooking.currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-1 text-sm font-extrabold text-[#0B3C5D] dark:text-white">
+                  <span>{t('totalLabel')}</span>
+                  <span className="font-mono text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
+                    {formatMoney(receiptBooking.totalAmount, receiptBooking.currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>{t('mmkEquivSnapshot')}</span>
+                  <span className="font-mono tabular-nums">
+                    {formatMoney(receiptBooking.totalMmkSnapshot, 'MMK')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                <p className="font-bold text-[#0B3C5D] dark:text-slate-100">{t('auditEvents')}</p>
+                <ul className="mt-1.5 space-y-1.5">
+                  {receiptBooking.timeline.map((ev, i) => (
+                    <li key={i} className="flex justify-between gap-2 text-[11px]">
+                      <span className="text-slate-700 dark:text-slate-300">
+                        {packageStatusLabel(ev.status)} — {ev.location}
+                      </span>
+                      <span className="shrink-0 font-mono text-slate-400 tabular-nums dark:text-slate-500">
+                        {formatShortDate(ev.timestamp)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
