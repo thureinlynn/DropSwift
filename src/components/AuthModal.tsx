@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { User, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DROPSWIFT_LOGO_PATH } from '../data/seed';
 import { useI18n } from '../i18n/translations';
+import { BrandLogo } from './BrandLogo';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -100,12 +100,8 @@ export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-700 sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white p-1 shadow-xs">
-              <img
-                src={DROPSWIFT_LOGO_PATH}
-                alt="DropSwift"
-                className="h-full w-full object-contain"
-              />
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white p-1 shadow-xs dark:bg-[#112A42] dark:ring-1 dark:ring-sky-300/15">
+              <BrandLogo alt="DropSwift" />
             </div>
             <div>
               <h2 id="auth-modal-title" className="font-display text-xl font-extrabold text-[#0B3C5D] dark:text-white">

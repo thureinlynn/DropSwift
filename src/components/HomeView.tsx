@@ -8,7 +8,6 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DROPSWIFT_LOGO_PATH } from '../data/seed';
 import { useI18n } from '../i18n/translations';
 import type { Facility, RegionCode, ShipmentTrip } from '../types/domain';
 import {
@@ -93,22 +92,13 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
               </svg>
 
               <div className="relative flex items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-xs">
-                    <img
-                      src={DROPSWIFT_LOGO_PATH}
-                      alt="DropSwift mark"
-                      className="h-full w-full object-contain contrast-[1.06] brightness-[1.04]"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7DD3FC]">
-                      {t('nextExpressFlight')}
-                    </p>
-                    <p className="truncate font-mono text-xs font-medium text-white/90 tabular-nums">
-                      {nextDepartureTrip.tripCode} · {nextFacility.country}
-                    </p>
-                  </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7DD3FC]">
+                    {t('nextExpressFlight')}
+                  </p>
+                  <p className="truncate font-mono text-xs font-medium text-white/90 tabular-nums">
+                    {nextDepartureTrip.tripCode} · {nextFacility.country}
+                  </p>
                 </div>
                 <div className="shrink-0 whitespace-nowrap text-right">
                   <p className="font-display text-sm font-bold text-[#FF8C3B]">

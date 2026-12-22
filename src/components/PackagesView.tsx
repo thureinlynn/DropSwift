@@ -34,7 +34,7 @@ interface PackagesViewProps {
 
 export function PackagesView({ onExploreTrips }: PackagesViewProps) {
   const { currentUser, state, facilitiesById } = useApp();
-  const { t, packageStatusLabel } = useI18n();
+  const { t, packageStatusLabel, packageStageShortLabel } = useI18n();
   const [statusFilter, setStatusFilter] = useState<'all' | PackageStatus>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -292,20 +292,20 @@ export function PackagesView({ onExploreTrips }: PackagesViewProps) {
         </p>
       </div>
 
-      {/* Interactive status filter tabs */}
-      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      {/* Compact non-scrollable status stage tabs */}
+      <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#0B3C5D]/10 bg-slate-100/90 p-1 dark:border-sky-300/15 dark:bg-[#0D2134] sm:inline-flex sm:flex-wrap sm:items-center">
         {(['all', ...STATUS_SEQUENCE] as const).map((status) => {
           const isActive = statusFilter === status;
-          const label = status === 'all' ? t('statusAll') : packageStatusLabel(status);
+          const label = status === 'all' ? t('statusAll') : packageStageShortLabel(status);
           return (
             <button
               key={status}
               type="button"
               onClick={() => setStatusFilter(status)}
-              className={`pressable min-h-[38px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-bold ${
+              className={`pressable min-h-[30px] truncate rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
                 isActive
-                  ? 'bg-[#0B3C5D] text-white dark:bg-[#0A7EA4]'
-                  : 'border border-[#0B3C5D]/12 bg-white text-slate-600 hover:bg-[#E9F5FA] hover:text-[#0B3C5D] dark:border-sky-300/15 dark:bg-[#0D2134] dark:text-slate-300 dark:hover:bg-[#122C44]'
+                  ? 'bg-[#0B3C5D] text-white shadow-xs dark:bg-[#0A7EA4]'
+                  : 'bg-white/75 text-slate-600 hover:bg-white hover:text-[#0B3C5D] dark:bg-[#112A42]/70 dark:text-slate-300 dark:hover:bg-[#163654] dark:hover:text-white'
               }`}
             >
               {label}

@@ -1,6 +1,6 @@
 import { Download, MoreVertical, Share, X } from 'lucide-react';
-import { DROPSWIFT_LOGO_PATH } from '../data/seed';
 import { useI18n } from '../i18n/translations';
+import { BrandLogo } from './BrandLogo';
 
 interface InstallBannerProps {
   onInstall: () => void;
@@ -17,12 +17,8 @@ export function InstallAutoBanner({ onInstall, onDismiss }: InstallBannerProps) 
       className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[#0A7EA4]/20 bg-white px-3.5 py-3 shadow-xs dark:border-sky-300/15 dark:bg-[#0D2134]"
     >
       <div className="flex min-w-0 items-center gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#EEF3F8] p-1 dark:bg-white">
-          <img
-            src={DROPSWIFT_LOGO_PATH}
-            alt="DropSwift logo"
-            className="h-full w-full object-contain mix-blend-multiply"
-          />
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#EEF3F8] p-1 dark:bg-[#112A42] dark:ring-1 dark:ring-sky-300/15">
+          <BrandLogo alt="DropSwift logo" lightImgClassName="mix-blend-multiply" />
         </div>
         <div className="min-w-0">
           <p className="truncate font-display text-sm font-bold text-[#0B3C5D] dark:text-[#7DD3FC]">
@@ -88,12 +84,8 @@ export function InstallGuideSheet({
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-600 sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#E9F5FA] p-1.5 dark:bg-white">
-              <img
-                src={DROPSWIFT_LOGO_PATH}
-                alt="DropSwift logo"
-                className="h-full w-full object-contain mix-blend-multiply"
-              />
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#E9F5FA] p-1.5 dark:bg-[#112A42] dark:ring-1 dark:ring-sky-300/15">
+              <BrandLogo alt="DropSwift logo" lightImgClassName="mix-blend-multiply" />
             </div>
             <div>
               <h2 id="install-guide-title" className="font-display text-base font-bold text-[#0B3C5D] dark:text-[#7DD3FC]">

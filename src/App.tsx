@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Download, Home, Package, Settings, User, WifiOff } from 'lucide-react';
 import { Avatar } from './components/Avatar';
+import { BrandLogo } from './components/BrandLogo';
 import { HomeView } from './components/HomeView';
 import { InstallAutoBanner } from './components/InstallSheet';
 import { AppProvider, useApp } from './context/AppContext';
-import { DROPSWIFT_LOGO_PATH } from './data/seed';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useI18n } from './i18n/translations';
@@ -102,11 +102,9 @@ function DropSwiftShell() {
   if (!isReady) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F4F8FB] dark:bg-[#071521]">
-        <img
-          src={DROPSWIFT_LOGO_PATH}
-          alt="DropSwift"
-          className="h-14 w-14 rounded-2xl bg-white p-1 object-contain"
-        />
+        <div className="h-14 w-14 rounded-2xl bg-white p-1 dark:bg-[#0E2439] dark:ring-1 dark:ring-sky-300/15">
+          <BrandLogo alt="DropSwift" />
+        </div>
         <p className="font-display text-sm font-semibold text-[#0B3C5D] dark:text-slate-100">
           {t('loadingApp')}
         </p>
@@ -184,12 +182,8 @@ function DropSwiftShell() {
                 className="pressable flex shrink-0 items-center gap-2 whitespace-nowrap"
                 aria-label="DropSwift home"
               >
-                <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-white p-0.5">
-                  <img
-                    src={DROPSWIFT_LOGO_PATH}
-                    alt=""
-                    className="h-full w-full object-contain contrast-[1.06] brightness-[1.04]"
-                  />
+                <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-white p-0.5 dark:bg-transparent">
+                  <BrandLogo alt="" />
                 </span>
                 <span className="font-display text-lg font-extrabold tracking-tight text-[#0B3C5D] dark:text-white">
                   Drop<span className="text-[#F26430]">Swift</span>

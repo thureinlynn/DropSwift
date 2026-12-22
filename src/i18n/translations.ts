@@ -43,8 +43,11 @@ const EN = {
   statusInTransit: 'In Transit',
   statusReadyForPickup: 'Ready for Pickup',
   statusDelivered: 'Delivered',
+  shortBooked: 'Booked',
+  shortReceived: 'Received',
   shortPickup: 'Pickup',
   shortTransit: 'Transit',
+  shortDelivered: 'Delivered',
 
   // Home View
   nextExpressFlight: 'Next Express Flight',
@@ -352,8 +355,11 @@ const MY: Record<TranslationKey, string> = {
   statusInTransit: 'ပို့ဆောင်နေဆဲ',
   statusReadyForPickup: 'ထုတ်ယူရန် အသင့်',
   statusDelivered: 'ပို့ဆောင်ပြီးစီး',
+  shortBooked: 'ဘွတ်ကင်',
+  shortReceived: 'လက်ခံပြီး',
   shortPickup: 'ထုတ်ယူရန်',
   shortTransit: 'လမ်းခရီး',
+  shortDelivered: 'ပို့ပြီး',
 
   // Home View
   nextExpressFlight: 'နောက်လာမည့် အမြန်လေကြောင်း',
@@ -674,6 +680,17 @@ export function useI18n() {
     return t(map[status]);
   };
 
+  const packageStageShortLabel = (status: PackageStatus): string => {
+    const map: Record<PackageStatus, TranslationKey> = {
+      booked: 'shortBooked',
+      received: 'shortReceived',
+      in_transit: 'shortTransit',
+      ready_for_pickup: 'shortPickup',
+      delivered: 'shortDelivered',
+    };
+    return t(map[status]);
+  };
+
   const daysUntilLabel = (iso: string, referenceNow: number = Date.now()): string => {
     const diffMs = new Date(iso).getTime() - referenceNow;
     const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
@@ -689,6 +706,7 @@ export function useI18n() {
     regionLabel,
     tripStatusLabel,
     packageStatusLabel,
+    packageStageShortLabel,
     daysUntilLabel,
   };
 }

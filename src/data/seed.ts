@@ -4,6 +4,7 @@ import { getDeterministicAvatarIndex } from '../utils/cargoLogic';
 export const GOOGLE_DEMO_AVATAR_PATH = '/src/assets/images/google_demo_avatar_1797959024235.jpg';
 export const CARGO_HUB_BANNER_PATH = '/src/assets/images/cargo_hub_banner_1797959025268.jpg';
 export const DROPSWIFT_LOGO_PATH = '/assets/aistudio/Gemini_Generated_Image_cc316bbb63a044a5_656810f9.jpeg';
+export const DROPSWIFT_DARK_LOGO_PATH = '/assets/aistudio/Gemini_Generated_Image_372ecb7f1e06eec8-removebg_59784be4.png';
 
 const SEED_FACILITIES: Facility[] = [
   {

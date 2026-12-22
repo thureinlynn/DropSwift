@@ -16,8 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DROPSWIFT_LOGO_PATH } from '../data/seed';
 import { useI18n } from '../i18n/translations';
+import { BrandLogo } from './BrandLogo';
 import type {
   CurrencyCode,
   Facility,
@@ -90,12 +90,8 @@ function AdminConsoleLogin({ onExit }: { onExit: () => void }) {
         <div className="bg-gradient-to-r from-[#072942] via-[#0B3C5D] to-[#0A7EA4] px-6 py-5 text-white">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-xs">
-                <img
-                  src={DROPSWIFT_LOGO_PATH}
-                  alt="DropSwift"
-                  className="h-full w-full object-contain"
-                />
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-xs dark:bg-[#0D2134] dark:ring-1 dark:ring-sky-300/15">
+                <BrandLogo alt="DropSwift" />
               </div>
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7DD3FC]">
@@ -358,12 +354,8 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       {/* Desktop Deep Ocean Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:bg-[#0B3C5D] lg:text-white dark:lg:border-r dark:lg:border-sky-300/10 dark:lg:bg-[#091826]">
         <div className="flex h-16 items-center gap-3 border-b border-white/10 px-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-xs">
-            <img
-              src={DROPSWIFT_LOGO_PATH}
-              alt="DropSwift"
-              className="h-full w-full object-contain"
-            />
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-xs dark:bg-[#0E2439] dark:ring-1 dark:ring-sky-300/15">
+            <BrandLogo alt="DropSwift" />
           </div>
           <div>
             <p className="font-display text-base font-extrabold leading-tight">
