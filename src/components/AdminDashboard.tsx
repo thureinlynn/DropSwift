@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
+  Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -27,6 +29,7 @@ import { CopyButton } from './CopyButton';
 import { CountryFlag } from './CountryFlag';
 import { ModalPortal } from './ModalPortal';
 import { BookingItemsEditorModal } from './BookingItemsEditorModal';
+import { AdminOverviewPanel } from './AdminOverviewPanel';
 import type {
   CurrencyCode,
   Facility,
@@ -38,19 +41,26 @@ import type {
   ShipmentTrip,
 } from '../types/domain';
 import {
+  buildDuplicatedTripDraft,
+  buildStandardAddressFormat,
   calculateBookingTotals,
   calculatePackageItemLineTotal,
   calculateTotalWeightKg,
   computeDefaultCutoffDate,
   formatShortDate,
   generateUniqueTripCode,
+  getIsoForDateKey,
+  getTripLifecycleAction,
   groupBookingsByTrip,
   isPricingConfirmed,
+  joinAddressLines,
   paginateItems,
   splitAccountsByRole,
+  splitAddressLines,
   STATUS_SEQUENCE,
   type StatusPricingConfirmation,
 } from '../utils/cargoLogic';
+import { FormattedAddress, FormattedAddressGuide } from './FormattedAddress';
 import {
   CURRENCY_META,
   DEFAULT_FX_TO_MMK,
@@ -246,6 +256,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     deleteBooking,
     updatePackageStatus,
     bulkDispatchTrip,
+    bulkArriveTrip,
     updateUserRole,
     seedInitialCatalog,
   } = useApp();
@@ -278,7 +289,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   };
 
   const metrics = useMemo(() => {
-    const activeTrips = state.trips.filter((tItem) => tItem.status !== 'departed').length;
+    const activeTrips = state.trips.filter((tItem) => tItem.status !== 'arrived').length;
     const bookedCount = state.bookings.filter((b) => b.status === 'booked').length;
     const receivedCount = state.bookings.filter((b) => b.status === 'received').length;
     const inTransitCount = state.bookings.filter((b) => b.status === 'in_transit').length;
@@ -364,6 +375,36 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     }
   };
 
+  const handleBulkArrive = async (trip: ShipmentTrip) => {
+    try {
+      const result = await bulkArriveTrip(trip.id);
+      if (!result) return;
+      showToast(
+        `Trip ${result.tripCode} marked arrived. ${result.arrivedCount} in-transit ${
+          result.arrivedCount === 1 ? 'package' : 'packages'
+        } moved to Ready for Pickup.`,
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not mark trip arrived.');
+    }
+  };
+
+  const handleCheckOutBooking = async (booking: PackageBooking) => {
+    const trip = state.trips.find((tItem) => tItem.id === booking.tripId);
+    const location = trip?.destinationCity || 'Yangon Pickup Desk';
+    const res = await updatePackageStatus(
+      booking.id,
+      'delivered',
+      location,
+      'Checked out by customer at pickup desk.',
+    );
+    if (res.ok) {
+      showToast(t('bookingCheckedOutToast', { trackingCode: booking.trackingCode }));
+    } else if (res.error) {
+      showToast(res.error);
+    }
+  };
+
   const handleSeedInitialCatalog = async () => {
     setSeedingCatalog(true);
     try {
@@ -403,11 +444,16 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     });
   };
 
-  const openNewTrip = () => {
+  const openNewTrip = (presetDateKey?: string) => {
     const firstFacility = state.facilities[0];
-    const defaultDeparture = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
-    defaultDeparture.setUTCHours(6, 0, 0, 0);
-    const departureIso = defaultDeparture.toISOString();
+    let departureIso: string;
+    if (presetDateKey) {
+      departureIso = getIsoForDateKey(presetDateKey);
+    } else {
+      const defaultDeparture = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+      defaultDeparture.setUTCHours(6, 0, 0, 0);
+      departureIso = defaultDeparture.toISOString();
+    }
     const autoCode = generateUniqueTripCode(firstFacility, departureIso, state.trips);
     setEditingTrip({
       isNew: true,
@@ -426,6 +472,18 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
         ],
       },
     });
+  };
+
+  const openDuplicateTrip = (sourceTrip: ShipmentTrip) => {
+    const fac = facilitiesById[sourceTrip.facilityId];
+    const draft = buildDuplicatedTripDraft(sourceTrip, state.trips, fac, 7);
+    setEditingTrip({ isNew: true, trip: draft });
+  };
+
+  const handleOpenBookingsFilter = (opts: { status?: 'all' | PackageStatus; search?: string }) => {
+    if (opts.status !== undefined) setBookingStatusFilter(opts.status);
+    if (opts.search !== undefined) setBookingSearch(opts.search);
+    setActiveTab('bookings');
   };
 
   const inputBaseClass =
@@ -522,99 +580,29 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
         <main className="mx-auto w-full max-w-6xl flex-1 p-4 pb-28 lg:p-6 lg:pb-6">
           {/* OVERVIEW */}
           {activeTab === 'overview' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-                {[
-                  { label: t('activeTrips'), value: metrics.activeTrips, accent: 'border-t-[#0B3C5D] dark:border-t-[#38BDF8]', num: 'text-[#0B3C5D] dark:text-[#7DD3FC]' },
-                  { label: t('awaitingDropoff'), value: metrics.bookedCount, accent: 'border-t-[#0A7EA4]', num: 'text-[#0A7EA4] dark:text-[#38BDF8]' },
-                  { label: t('receivedReady'), value: metrics.receivedCount, accent: 'border-t-[#F26430]', num: 'text-[#F26430] dark:text-[#FF8C3B]' },
-                  { label: t('inTransit'), value: metrics.inTransitCount, accent: 'border-t-emerald-600', num: 'text-emerald-700 dark:text-emerald-400' },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className={`rounded-2xl border border-[#0B3C5D]/10 border-t-4 ${stat.accent} bg-white p-4 shadow-[0_4px_14px_rgba(11,60,93,0.04)] dark:border-sky-300/15 dark:bg-[#0D2134] dark:shadow-none`}
-                  >
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{stat.label}</p>
-                    <p className={`mt-1.5 font-mono text-3xl font-bold tabular-nums ${stat.num}`}>
-                      {stat.value}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              {state.facilities.length === 0 && state.trips.length === 0 && (
-                <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#0A7EA4]/25 bg-[#E9F5FA]/70 p-4 dark:border-sky-300/20 dark:bg-[#0B2338]">
-                  <div>
-                    <h2 className="text-sm font-bold text-[#0B3C5D] dark:text-white">
-                      Your Firestore database is empty
-                    </h2>
-                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-                      Load the 7 default origin hubs (US, EU, JP, KR, SG, CN, TH) and sample air cargo trips to get started.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={seedingCatalog}
-                    onClick={handleSeedInitialCatalog}
-                    className="pressable inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#0B3C5D] px-4 text-xs font-bold text-white hover:bg-[#072942] disabled:opacity-60 dark:bg-[#0A7EA4]"
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    {seedingCatalog ? 'Loading…' : 'Load Default Hubs & Trips'}
-                  </button>
-                </section>
-              )}
-
-              <section className="rounded-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134]">
-                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 dark:border-sky-300/10 lg:px-5">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {t('readyForBulkDispatch')}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('trips')}
-                    className="text-xs font-semibold text-[#0B3C5D] hover:underline dark:text-[#7DD3FC]"
-                  >
-                    {t('manageAllTrips')}
-                  </button>
-                </div>
-                <div className="divide-y divide-slate-100 dark:divide-sky-300/10">
-                  {sortedTrips
-                    .filter((tripItem) => tripItem.status !== 'departed')
-                    .slice(0, 5)
-                    .map((trip) => {
-                      const receivedCount = state.bookings.filter(
-                        (b) => b.tripId === trip.id && b.status === 'received',
-                      ).length;
-                      const fac = facilitiesById[trip.facilityId];
-                      return (
-                        <div
-                          key={trip.id}
-                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 lg:px-5"
-                        >
-                          <div>
-                            <p className="flex items-center gap-1.5 font-mono text-sm font-semibold text-slate-900 tabular-nums dark:text-slate-100">
-                              <CountryFlag region={fac?.region} className="h-3.5 w-5" />
-                              {trip.tripCode} · {trip.originCity} → {trip.destinationCity}
-                            </p>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                              {t('departsPrefix')} {formatShortDate(trip.departureDate)} ·{' '}
-                              {t('receivedPackagesCount', { count: receivedCount })}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleBulkDispatch(trip)}
-                            className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#F26430] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#DC501F]"
-                          >
-                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                            {t('bulkDispatch')}
-                          </button>
-                        </div>
-                      );
-                    })}
-                </div>
-              </section>
-            </div>
+            <AdminOverviewPanel
+              facilities={state.facilities}
+              facilitiesById={facilitiesById}
+              sortedTrips={sortedTrips}
+              bookings={state.bookings}
+              metrics={metrics}
+              seedingCatalog={seedingCatalog}
+              onSeedInitialCatalog={handleSeedInitialCatalog}
+              onOpenNewFacility={openNewFacility}
+              onEditFacility={(fac) => setEditingFacility({ ...fac })}
+              onOpenNewTrip={openNewTrip}
+              onEditTrip={(trip) =>
+                setEditingTrip({
+                  isNew: false,
+                  trip: { ...trip, rateCard: trip.rateCard.map((r) => ({ ...r })) },
+                })
+              }
+              onDuplicateTrip={openDuplicateTrip}
+              onBulkDispatch={handleBulkDispatch}
+              onBulkArrive={handleBulkArrive}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+              onOpenBookingsFilter={handleOpenBookingsFilter}
+            />
           )}
 
           {/* FACILITIES */}
@@ -672,18 +660,29 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                             className="min-h-[26px] px-2 text-[11px]"
                           />
                         </div>
-                        <p className="mt-1 select-all font-bold leading-snug text-[#0B3C5D] dark:text-slate-100">
-                          {fac.facilityAddress}
-                        </p>
+                        <div className="mt-1">
+                          <FormattedAddress
+                            address={fac.facilityAddress}
+                            city={fac.city}
+                            country={fac.country}
+                            className="text-xs font-bold leading-snug text-[#0B3C5D] dark:text-slate-100"
+                            secondaryClassName="text-[11px] font-medium leading-snug text-[#0B3C5D]/80 dark:text-slate-300"
+                          />
+                        </div>
                       </div>
-                      <p className="text-slate-600 dark:text-slate-300">
-                        <strong>{t('pickupLabel')}</strong> {fac.pickupAddress}
-                      </p>
+                      {fac.pickupAddress && fac.pickupAddress.trim() && (
+                        <div className="text-slate-600 dark:text-slate-300">
+                          <span className="font-bold">{t('pickupLabel')} </span>
+                          <span className="whitespace-pre-line">{fac.pickupAddress}</span>
+                        </div>
+                      )}
                       {fac.addressFormatTips && fac.addressFormatTips.trim() && (
-                        <p className="line-clamp-2 rounded-lg bg-amber-50/80 px-2.5 py-1.5 text-[11px] text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                        <div className="rounded-lg bg-amber-50/80 p-2 text-[11px] text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
                           <strong className="mr-1">{t('addressFormatTipsShort')}:</strong>
-                          {fac.addressFormatTips.replace(/\n/g, ' · ')}
-                        </p>
+                          <span className="whitespace-pre-line">
+                            {fac.addressFormatTips.split('\n').slice(0, 3).join('\n')}
+                          </span>
+                        </div>
                       )}
                       <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
                         {fac.phone} · {fac.operatingHours}
@@ -704,7 +703,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 </p>
                 <button
                   type="button"
-                  onClick={openNewTrip}
+                  onClick={() => openNewTrip()}
                   className="pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#F26430] px-3.5 text-xs font-bold text-white hover:bg-[#DC501F]"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
@@ -720,6 +719,10 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                     const receivedCount = state.bookings.filter(
                       (b) => b.tripId === trip.id && b.status === 'received',
                     ).length;
+                    const inTransitCount = state.bookings.filter(
+                      (b) => b.tripId === trip.id && b.status === 'in_transit',
+                    ).length;
+                    const lifecycleAction = getTripLifecycleAction(trip.status);
                     return (
                       <article key={trip.id} className="space-y-3 p-4">
                         <div className="flex items-start justify-between gap-2">
@@ -747,9 +750,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                             </span>
                           </div>
                           <div>
-                            <span className="text-slate-500 dark:text-slate-400">{t('colReceived')}: </span>
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {lifecycleAction === 'arrive' ? `${t('inTransit')}: ` : `${t('colReceived')}: `}
+                            </span>
                             <span className="font-mono font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
-                              {receivedCount}
+                              {lifecycleAction === 'arrive' ? inTransitCount : receivedCount}
                             </span>
                           </div>
                         </div>
@@ -769,15 +774,36 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                           >
                             {t('edit')}
                           </button>
-                          <button
-                            type="button"
-                            disabled={trip.status === 'departed' && receivedCount === 0}
-                            onClick={() => handleBulkDispatch(trip)}
-                            className="pressable inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-[#F26430] px-3 text-xs font-bold text-white hover:bg-[#DC501F] disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-700 dark:disabled:text-slate-400"
-                          >
-                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                            {t('bulkDispatch')}
-                          </button>
+                          {lifecycleAction === 'dispatch' && (
+                            <button
+                              type="button"
+                              onClick={() => handleBulkDispatch(trip)}
+                              className="pressable inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-[#F26430] px-3 text-xs font-bold text-white hover:bg-[#DC501F]"
+                            >
+                              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                              {t('bulkDispatch')}
+                            </button>
+                          )}
+                          {lifecycleAction === 'arrive' && (
+                            <button
+                              type="button"
+                              onClick={() => handleBulkArrive(trip)}
+                              className="pressable inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-[#0A7EA4] px-3 text-xs font-bold text-white hover:bg-[#086788]"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              {t('markArrivedBtn')}
+                            </button>
+                          )}
+                          {lifecycleAction === 'completed' && (
+                            <button
+                              type="button"
+                              disabled
+                              className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-400 dark:bg-slate-800 dark:text-slate-500"
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              {t('tripArrivedDoneBtn')}
+                            </button>
+                          )}
                         </div>
                       </article>
                     );
@@ -801,6 +827,10 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                       const receivedCount = state.bookings.filter(
                         (b) => b.tripId === trip.id && b.status === 'received',
                       ).length;
+                      const inTransitCount = state.bookings.filter(
+                        (b) => b.tripId === trip.id && b.status === 'in_transit',
+                      ).length;
+                      const lifecycleAction = getTripLifecycleAction(trip.status);
                       return (
                         <tr key={trip.id} className="hover:bg-slate-50/70 dark:hover:bg-white/5">
                           <td className="px-4 py-3">
@@ -821,8 +851,15 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                           <td className="px-4 py-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
                             {tripStatusLabel(trip.status)}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono text-sm font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                            {receivedCount}
+                          <td className="px-4 py-3 text-right">
+                            <span className="font-mono text-sm font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                              {lifecycleAction === 'arrive' ? inTransitCount : receivedCount}
+                            </span>
+                            {lifecycleAction === 'arrive' && (
+                              <p className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                                {t('inTransit')}
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-2">
@@ -841,15 +878,36 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                               >
                                 {t('edit')}
                               </button>
-                              <button
-                                type="button"
-                                disabled={trip.status === 'departed' && receivedCount === 0}
-                                onClick={() => handleBulkDispatch(trip)}
-                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#F26430] px-2.5 text-xs font-bold text-white hover:bg-[#DC501F] disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-700 dark:disabled:text-slate-400"
-                              >
-                                <Send className="h-3 w-3" aria-hidden="true" />
-                                {t('bulkDispatch')}
-                              </button>
+                              {lifecycleAction === 'dispatch' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBulkDispatch(trip)}
+                                  className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#F26430] px-2.5 text-xs font-bold text-white hover:bg-[#DC501F]"
+                                >
+                                  <Send className="h-3 w-3" aria-hidden="true" />
+                                  {t('bulkDispatch')}
+                                </button>
+                              )}
+                              {lifecycleAction === 'arrive' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBulkArrive(trip)}
+                                  className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#0A7EA4] px-2.5 text-xs font-bold text-white hover:bg-[#086788]"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                  {t('markArrivedBtn')}
+                                </button>
+                              )}
+                              {lifecycleAction === 'completed' && (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-xs font-bold text-slate-400 dark:bg-slate-800 dark:text-slate-500"
+                                >
+                                  <Check className="h-3 w-3" aria-hidden="true" />
+                                  {t('tripArrivedDoneBtn')}
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1012,13 +1070,33 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                 >
                                   {t('editItems')}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setStatusUpdateTarget(booking)}
-                                  className="min-h-[36px] flex-1 rounded-xl bg-[#0B3C5D] px-3 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
-                                >
-                                  {booking.status === 'booked' ? t('confirmAndReceiveBtn') : t('updateStatus')}
-                                </button>
+                                {booking.status === 'ready_for_pickup' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCheckOutBooking(booking)}
+                                      className="pressable inline-flex min-h-[36px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
+                                    >
+                                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {t('checkOutBtn')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setStatusUpdateTarget(booking)}
+                                      className="min-h-[36px] rounded-xl border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+                                    >
+                                      {t('updateStatus')}
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setStatusUpdateTarget(booking)}
+                                    className="min-h-[36px] flex-1 rounded-xl bg-[#0B3C5D] px-3 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                                  >
+                                    {booking.status === 'booked' ? t('confirmAndReceiveBtn') : t('updateStatus')}
+                                  </button>
+                                )}
                                 {confirmDeleteBookingId === booking.id ? (
                                   <div className="flex w-full items-center gap-2">
                                     <button
@@ -1129,13 +1207,33 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                     >
                                       {t('editItems')}
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setStatusUpdateTarget(booking)}
-                                      className="min-h-[34px] rounded-lg bg-[#0B3C5D] px-2.5 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
-                                    >
-                                      {booking.status === 'booked' ? t('confirmAndReceiveBtn') : t('updateStatus')}
-                                    </button>
+                                    {booking.status === 'ready_for_pickup' ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCheckOutBooking(booking)}
+                                          className="pressable inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+                                        >
+                                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                          {t('checkOutBtn')}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setStatusUpdateTarget(booking)}
+                                          className="min-h-[34px] rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+                                        >
+                                          {t('updateStatus')}
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setStatusUpdateTarget(booking)}
+                                        className="min-h-[34px] rounded-lg bg-[#0B3C5D] px-2.5 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                                      >
+                                        {booking.status === 'booked' ? t('confirmAndReceiveBtn') : t('updateStatus')}
+                                      </button>
+                                    )}
                                     {confirmDeleteBookingId === booking.id ? (
                                       <div className="inline-flex items-center gap-1">
                                         <button
@@ -1631,7 +1729,7 @@ function FacilityEditorModal({
   onClose: () => void;
   onSave: (fac: Facility) => Promise<{ ok: boolean; error?: string }>;
 }) {
-  const { t } = useI18n();
+  const { t, regionLabel } = useI18n();
   const [draft, setDraft] = useState<Facility>(() => {
     const regionCurrency = getCurrencyForRegion(facility.region);
     const hasMismatch = facility.currency !== regionCurrency;
@@ -1643,8 +1741,28 @@ function FacilityEditorModal({
         : facility.mmkFxRate,
     };
   });
+  const [facAddrLine1, setFacAddrLine1] = useState(() => splitAddressLines(facility.facilityAddress).line1);
+  const [facAddrLine2, setFacAddrLine2] = useState(() => splitAddressLines(facility.facilityAddress).line2);
+  const [pickupAddrLine1, setPickupAddrLine1] = useState(() => splitAddressLines(facility.pickupAddress).line1);
+  const [pickupAddrLine2, setPickupAddrLine2] = useState(() => splitAddressLines(facility.pickupAddress).line2);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const combinedFacilityAddress = joinAddressLines(facAddrLine1, facAddrLine2);
+  const combinedPickupAddress = joinAddressLines(pickupAddrLine1, pickupAddrLine2);
+
+  const handleApplyStandardFormat = () => {
+    setDraft((prev) => ({
+      ...prev,
+      addressFormatTips: buildStandardAddressFormat({
+        line1: facAddrLine1,
+        line2: facAddrLine2,
+        city: prev.city,
+        country: prev.country || regionLabel(prev.region),
+        phone: prev.phone,
+      }),
+    }));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1666,13 +1784,17 @@ function FacilityEditorModal({
       setError('MMK FX rate must be greater than 0.');
       return;
     }
-    if (draft.facilityAddress.trim().length < 4) {
-      setError('Facility address must be at least 4 characters.');
+    if (combinedFacilityAddress.trim().length < 4) {
+      setError('Facility address line 1 must be at least 4 characters.');
       return;
     }
     setSaving(true);
     try {
-      const res = await onSave(draft);
+      const res = await onSave({
+        ...draft,
+        facilityAddress: combinedFacilityAddress,
+        pickupAddress: combinedPickupAddress,
+      });
       if (!res.ok) {
         setError(res.error || 'Could not save facility.');
       }
@@ -1739,7 +1861,7 @@ function FacilityEditorModal({
                 const cur = getCurrencyForRegion(r);
                 return (
                   <option key={r} value={r}>
-                    {r} ({cur})
+                    {regionLabel(r)} ({cur})
                   </option>
                 );
               })}
@@ -1802,62 +1924,118 @@ function FacilityEditorModal({
             />
           </div>
         </div>
-        <div className="rounded-xl border border-[#0B3C5D]/20 bg-[#FAFDFE] p-3 dark:border-sky-300/20 dark:bg-[#091A2A]">
-          <label
-            htmlFor="fac-address"
-            className="block text-xs font-extrabold text-[#0B3C5D] dark:text-[#7DD3FC]"
-          >
-            {t('facilityAddressLabel')} *
-          </label>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            {t('facilityAddressSeriousHint')}
-          </p>
-          <textarea
-            id="fac-address"
-            required
-            rows={2}
-            value={draft.facilityAddress}
-            onChange={(e) => setDraft({ ...draft, facilityAddress: e.target.value })}
-            placeholder="Street, building, floor, district, city, postal code"
-            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/25 dark:bg-[#0A1A2A] dark:text-white dark:focus:border-[#38BDF8]"
-          />
+        <div className="space-y-2.5 rounded-xl border border-[#0B3C5D]/20 bg-[#FAFDFE] p-3 dark:border-sky-300/20 dark:bg-[#091A2A]">
+          <div>
+            <p className="text-xs font-extrabold text-[#0B3C5D] dark:text-[#7DD3FC]">
+              {t('facilityAddressLabel')} *
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              {t('facilityAddressSeriousHint')}
+            </p>
+          </div>
+          <div>
+            <label htmlFor="fac-address-1" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              {t('addressLine1Label')} *
+            </label>
+            <input
+              id="fac-address-1"
+              required
+              value={facAddrLine1}
+              onChange={(e) => setFacAddrLine1(e.target.value)}
+              placeholder="House / Building no., street name"
+              className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/25 dark:bg-[#0A1A2A] dark:text-white dark:focus:border-[#38BDF8]"
+            />
+          </div>
+          <div>
+            <label htmlFor="fac-address-2" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              {t('addressLine2Label')}
+            </label>
+            <input
+              id="fac-address-2"
+              value={facAddrLine2}
+              onChange={(e) => setFacAddrLine2(e.target.value)}
+              placeholder="Suite, floor, district, landmark, postal code"
+              className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:focus:border-[#38BDF8]"
+            />
+          </div>
+          {combinedFacilityAddress && (
+            <div className="rounded-lg border border-[#0B3C5D]/12 bg-white px-3 py-2 dark:border-sky-300/15 dark:bg-[#0D2134]">
+              <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {t('formattedPreviewLabel')}
+              </p>
+              <FormattedAddress
+                address={combinedFacilityAddress}
+                city={draft.city}
+                country={draft.country}
+                showCityCountry
+                className="text-xs font-bold leading-snug text-[#0B3C5D] dark:text-white"
+                secondaryClassName="text-[11px] font-medium leading-snug text-slate-700 dark:text-slate-300"
+              />
+            </div>
+          )}
         </div>
-        <div>
-          <label
-            htmlFor="fac-pickup"
-            className="block text-xs font-bold text-slate-700 dark:text-slate-200"
-          >
+        <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-sky-300/15 dark:bg-[#091A2A]/70">
+          <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
             {t('pickupAddressLabel')}
-          </label>
-          <textarea
-            id="fac-pickup"
-            rows={2}
-            value={draft.pickupAddress}
-            onChange={(e) => setDraft({ ...draft, pickupAddress: e.target.value })}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:focus:border-[#38BDF8]"
-          />
+          </p>
+          <div>
+            <label htmlFor="fac-pickup-1" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              {t('pickupAddressLine1Label')}
+            </label>
+            <input
+              id="fac-pickup-1"
+              value={pickupAddrLine1}
+              onChange={(e) => setPickupAddrLine1(e.target.value)}
+              placeholder="House / Building no., street name"
+              className={fieldCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="fac-pickup-2" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              {t('pickupAddressLine2Label')}
+            </label>
+            <input
+              id="fac-pickup-2"
+              value={pickupAddrLine2}
+              onChange={(e) => setPickupAddrLine2(e.target.value)}
+              placeholder="Floor, unit, district, landmark (optional)"
+              className={fieldCls}
+            />
+          </div>
         </div>
         <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 dark:border-amber-500/25 dark:bg-amber-950/25">
-          <label
-            htmlFor="fac-tips"
-            className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200"
-          >
-            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {t('addressFormatTipsInputLabel')}
-          </label>
-          <p className="mt-0.5 text-[11px] text-amber-800/85 dark:text-amber-200/80">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="fac-tips"
+              className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200"
+            >
+              <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {t('addressFormatTipsInputLabel')}
+            </label>
+            <button
+              type="button"
+              onClick={handleApplyStandardFormat}
+              className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#0A1A2A] dark:text-amber-200 dark:hover:bg-amber-950/60"
+            >
+              {t('useStandardFormatBtn')}
+            </button>
+          </div>
+          <p className="mt-1 text-[11px] text-amber-800/85 dark:text-amber-200/80">
             {t('addressFormatTipsInputHint')}
           </p>
           <textarea
             id="fac-tips"
-            rows={4}
+            rows={5}
             value={draft.addressFormatTips || ''}
             onChange={(e) => setDraft({ ...draft, addressFormatTips: e.target.value })}
             placeholder={
-              'Recipient: DropSwift c/o [Your Name]\nLine 2: [Tracking Code]\nTip: Write tracking code on 2 sides of your parcel.'
+              'Recipient: DropSwift c/o [Your Name]\nAddress Line 1: ...\nAddress Line 2: (optional)\nTracking Code: [Tracking Code]\nNote: Write tracking code on 2 sides of your parcel.'
             }
-            className="mt-1.5 w-full rounded-lg border border-amber-300/70 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none dark:border-amber-500/30 dark:bg-[#0A1A2A] dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="mt-1.5 w-full rounded-lg border border-amber-300/70 bg-white px-3 py-2 font-mono text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none dark:border-amber-500/30 dark:bg-[#0A1A2A] dark:text-slate-100 dark:placeholder:text-slate-500"
           />
+          {draft.addressFormatTips && draft.addressFormatTips.trim() && (
+            <FormattedAddressGuide text={draft.addressFormatTips} />
+          )}
         </div>
         <div>
           <label htmlFor="fac-hours" className="block text-xs font-medium text-slate-600 dark:text-slate-300">

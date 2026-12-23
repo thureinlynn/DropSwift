@@ -242,6 +242,62 @@ export function performBulkDispatch(
   };
 }
 
+export type TripLifecycleAction = 'dispatch' | 'arrive' | 'completed';
+
+export function getTripLifecycleAction(
+  status: ShipmentTrip['status'],
+): TripLifecycleAction {
+  if (status === 'arrived') return 'completed';
+  if (status === 'departed') return 'arrive';
+  return 'dispatch';
+}
+
+export interface BulkArriveResult {
+  updatedTrip: ShipmentTrip;
+  updatedBookings: PackageBooking[];
+  arrivedCount: number;
+}
+
+export function performBulkArrive(
+  trip: ShipmentTrip,
+  bookings: PackageBooking[],
+  timestamp: string = new Date().toISOString(),
+): BulkArriveResult {
+  // Note: Do not attach an arrivedAt field — Firestore rules validate trip keys with hasOnly.
+  const updatedTrip: ShipmentTrip = {
+    ...trip,
+    status: 'arrived',
+  };
+
+  let arrivedCount = 0;
+  const destinationLocation = trip.destinationCity?.trim() || 'Destination Hub';
+
+  const updatedBookings = bookings.map((booking) => {
+    if (booking.tripId !== trip.id || booking.status !== 'in_transit') {
+      return booking;
+    }
+    arrivedCount += 1;
+    const nextEvent = {
+      status: 'ready_for_pickup' as const,
+      timestamp,
+      location: destinationLocation,
+      note: `Shipment arrived on trip ${trip.tripCode}. Ready for pickup.`,
+    };
+    return {
+      ...booking,
+      status: 'ready_for_pickup' as const,
+      updatedAt: timestamp,
+      timeline: [...booking.timeline, nextEvent],
+    };
+  });
+
+  return {
+    updatedTrip,
+    updatedBookings,
+    arrivedCount,
+  };
+}
+
 export interface StatusPricingConfirmation {
   items?: PackageItem[];
   subtotal?: number;
@@ -535,3 +591,281 @@ export function getDaysUntil(iso: string, referenceNow: number = Date.now()): st
   if (days === 1) return 'Tomorrow';
   return `In ${days} days`;
 }
+
+export function splitAddressLines(raw?: string | null): { line1: string; line2: string } {
+  const cleaned = (raw || '').replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return { line1: '', line2: '' };
+  const firstBreak = cleaned.indexOf('\n');
+  if (firstBreak === -1) return { line1: cleaned, line2: '' };
+  const line1 = cleaned.slice(0, firstBreak).trim();
+  const line2 = cleaned
+    .slice(firstBreak + 1)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join('\n');
+  return { line1, line2 };
+}
+
+export function joinAddressLines(line1: string, line2?: string | null): string {
+  const a = line1.trim();
+  const b = (line2 || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join('\n');
+  if (!a) return b.slice(0, 400);
+  if (!b) return a.slice(0, 400);
+  return `${a}\n${b}`.slice(0, 400);
+}
+
+export function buildStandardAddressFormat(params: {
+  line1: string;
+  line2?: string;
+  city?: string;
+  country?: string;
+  phone?: string;
+}): string {
+  const lines: string[] = ['Recipient: DropSwift c/o [Your Name]'];
+  if (params.line1.trim()) {
+    lines.push(`Address Line 1: ${params.line1.trim()}`);
+  }
+  if (params.line2?.trim()) {
+    lines.push(`Address Line 2: ${params.line2.trim()}`);
+  }
+  const location = [params.city?.trim(), params.country?.trim()].filter(Boolean).join(', ');
+  if (location) {
+    lines.push(`Location: ${location}`);
+  }
+  lines.push('Tracking Code: [Tracking Code]');
+  if (params.phone?.trim()) {
+    lines.push(`Phone: ${params.phone.trim()}`);
+  }
+  lines.push('Note: Write tracking code clearly on 2 sides of your parcel.');
+  return lines.join('\n').slice(0, 1200);
+}
+
+export interface CalendarDayCell {
+  dateKey: string;
+  dayNumber: number;
+  year: number;
+  monthIndex: number;
+  inCurrentMonth: boolean;
+}
+
+export function formatDateKey(year: number, monthIndex: number, day: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function toDateKey(input: string | Date): string {
+  if (typeof input === 'string') {
+    const plainMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(input.trim());
+    if (plainMatch) return input.trim();
+  }
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return '';
+  return formatDateKey(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+export function parseDateKey(dateKey: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const monthIndex = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const d = new Date(year, monthIndex, day);
+  if (d.getFullYear() !== year || d.getMonth() !== monthIndex || d.getDate() !== day) {
+    return null;
+  }
+  return d;
+}
+
+export function shiftCalendarMonth(
+  year: number,
+  monthIndex: number,
+  delta: number,
+): { year: number; monthIndex: number } {
+  const total = year * 12 + monthIndex + delta;
+  const nextYear = Math.floor(total / 12);
+  const nextMonth = ((total % 12) + 12) % 12;
+  return { year: nextYear, monthIndex: nextMonth };
+}
+
+export function buildCalendarMonthGrid(year: number, monthIndex: number): CalendarDayCell[] {
+  const firstDayOfMonth = new Date(year, monthIndex, 1);
+  const leadingOffset = firstDayOfMonth.getDay(); // 0 = Sunday
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const totalCells = Math.ceil((leadingOffset + daysInMonth) / 7) * 7;
+
+  const cells: CalendarDayCell[] = [];
+  for (let i = 0; i < totalCells; i++) {
+    const cellDate = new Date(year, monthIndex, 1 - leadingOffset + i);
+    const cellYear = cellDate.getFullYear();
+    const cellMonth = cellDate.getMonth();
+    const dayNumber = cellDate.getDate();
+    cells.push({
+      dateKey: formatDateKey(cellYear, cellMonth, dayNumber),
+      dayNumber,
+      year: cellYear,
+      monthIndex: cellMonth,
+      inCurrentMonth: cellYear === year && cellMonth === monthIndex,
+    });
+  }
+  return cells;
+}
+
+export function groupTripsByDateKey(trips: ShipmentTrip[]): Record<string, ShipmentTrip[]> {
+  const grouped: Record<string, ShipmentTrip[]> = {};
+  for (const trip of sortTripsByNearestDeparture(trips)) {
+    const key = toDateKey(trip.departureDate);
+    if (!key) continue;
+    if (!grouped[key]) grouped[key] = [];
+    grouped[key].push(trip);
+  }
+  return grouped;
+}
+
+export function getMonthTripSummary(
+  tripsByDate: Record<string, ShipmentTrip[]>,
+  year: number,
+  monthIndex: number,
+): {
+  tripCount: number;
+  activeDays: number;
+  upcomingCount: number;
+  closingSoonCount: number;
+  nextTripInMonth: ShipmentTrip | null;
+} {
+  const prefix = `${year}-${String(monthIndex + 1).padStart(2, '0')}-`;
+  let tripCount = 0;
+  let activeDays = 0;
+  let upcomingCount = 0;
+  let closingSoonCount = 0;
+  let nextTripInMonth: ShipmentTrip | null = null;
+
+  const keys = Object.keys(tripsByDate)
+    .filter((k) => k.startsWith(prefix))
+    .sort();
+
+  for (const key of keys) {
+    const list = tripsByDate[key];
+    if (!list || list.length === 0) continue;
+    activeDays += 1;
+    tripCount += list.length;
+    for (const trip of list) {
+      if (trip.status === 'boarding') {
+        closingSoonCount += 1;
+        upcomingCount += 1;
+      } else if (trip.status === 'scheduled') {
+        upcomingCount += 1;
+      }
+      if (!nextTripInMonth && trip.status !== 'departed' && trip.status !== 'arrived') {
+        nextTripInMonth = trip;
+      }
+    }
+  }
+
+  return { tripCount, activeDays, upcomingCount, closingSoonCount, nextTripInMonth };
+}
+
+export function getIsoForDateKey(dateKey: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!m) {
+    const fallback = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    fallback.setUTCHours(6, 0, 0, 0);
+    return fallback.toISOString();
+  }
+  const year = Number(m[1]);
+  const monthIndex = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const d = new Date(Date.UTC(year, monthIndex, day, 6, 0, 0, 0));
+  return d.toISOString();
+}
+
+export interface TripBookingCounts {
+  total: number;
+  booked: number;
+  received: number;
+  inTransit: number;
+  readyForPickup: number;
+  delivered: number;
+  pendingWeighIn: number;
+}
+
+export function getTripBookingCounts(
+  bookings: Pick<PackageBooking, 'tripId' | 'status' | 'pricingConfirmed'>[],
+  tripId: string,
+): TripBookingCounts {
+  const counts: TripBookingCounts = {
+    total: 0,
+    booked: 0,
+    received: 0,
+    inTransit: 0,
+    readyForPickup: 0,
+    delivered: 0,
+    pendingWeighIn: 0,
+  };
+  for (const b of bookings) {
+    if (b.tripId !== tripId) continue;
+    counts.total += 1;
+    if (b.status === 'booked') counts.booked += 1;
+    else if (b.status === 'received') counts.received += 1;
+    else if (b.status === 'in_transit') counts.inTransit += 1;
+    else if (b.status === 'ready_for_pickup') counts.readyForPickup += 1;
+    else if (b.status === 'delivered') counts.delivered += 1;
+    if (!isPricingConfirmed(b)) counts.pendingWeighIn += 1;
+  }
+  return counts;
+}
+
+export interface FacilityCompletenessIssues {
+  missingAddress: boolean;
+  missingPickup: boolean;
+  missingFormatGuide: boolean;
+  missingPhone: boolean;
+  issueCount: number;
+}
+
+export function getFacilityCompletenessIssues(
+  facility: Pick<Facility, 'facilityAddress' | 'pickupAddress' | 'addressFormatTips' | 'phone'>,
+): FacilityCompletenessIssues {
+  const missingAddress = !(facility.facilityAddress || '').trim();
+  const missingPickup = !(facility.pickupAddress || '').trim();
+  const missingFormatGuide = !(facility.addressFormatTips || '').trim();
+  const missingPhone = !(facility.phone || '').trim();
+  const issueCount =
+    Number(missingAddress) +
+    Number(missingPickup) +
+    Number(missingFormatGuide) +
+    Number(missingPhone);
+  return { missingAddress, missingPickup, missingFormatGuide, missingPhone, issueCount };
+}
+
+export function buildDuplicatedTripDraft(
+  sourceTrip: ShipmentTrip,
+  existingTrips: Pick<ShipmentTrip, 'id' | 'tripCode'>[],
+  facility?: Pick<Facility, 'code' | 'id' | 'region'> | null,
+  daysAhead: number = 7,
+): ShipmentTrip {
+  const baseMs = new Date(sourceTrip.departureDate).getTime();
+  const validBase = Number.isNaN(baseMs) ? Date.now() : baseMs;
+  const nextDeparture = new Date(validBase + daysAhead * 24 * 60 * 60 * 1000);
+  const departureIso = nextDeparture.toISOString();
+  const stamp = Date.now();
+  return {
+    ...sourceTrip,
+    id: `trip-${stamp}`,
+    tripCode: generateUniqueTripCode(facility ?? sourceTrip.tripCode, departureIso, existingTrips),
+    departureDate: departureIso,
+    cutoffDate: computeDefaultCutoffDate(departureIso),
+    status: 'scheduled',
+    departedAt: undefined,
+    rateCard: sourceTrip.rateCard.map((r, idx) => ({
+      ...r,
+      id: `r-${stamp}-${idx}`,
+    })),
+  };
+}
+
+

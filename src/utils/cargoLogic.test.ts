@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCalendarMonthGrid,
+  buildDuplicatedTripDraft,
+  buildStandardAddressFormat,
   calculateBookingTotals,
   calculatePackageItemLineTotal,
   calculateTotalWeightKg,
@@ -13,14 +16,26 @@ import {
   generateUniqueTripCode,
   getDeterministicAvatarIndex,
   getDiceBearAvatarUrl,
+  getFacilityCompletenessIssues,
   getHubIata,
+  getIsoForDateKey,
+  getMonthTripSummary,
+  getTripBookingCounts,
+  getTripLifecycleAction,
   groupBookingsByTrip,
+  groupTripsByDateKey,
   isPricingConfirmed,
   isTripCodeUnique,
+  joinAddressLines,
   paginateItems,
+  parseDateKey,
+  performBulkArrive,
   performBulkDispatch,
+  shiftCalendarMonth,
   sortTripsByNearestDeparture,
   splitAccountsByRole,
+  splitAddressLines,
+  toDateKey,
   updateBookingStatusWithTimeline,
   validateBookingItems,
 } from './cargoLogic';
@@ -433,3 +448,151 @@ test('every region maps to a unique distinct native currency matching seed facil
     );
   }
 });
+
+test('splitAddressLines, joinAddressLines, and buildStandardAddressFormat preserve optional line 2 cleanly', () => {
+  assert.deepEqual(splitAddressLines('142 Bedok Rd'), { line1: '142 Bedok Rd', line2: '' });
+  assert.deepEqual(splitAddressLines('142 Bedok Rd\n#03-14, Block B'), {
+    line1: '142 Bedok Rd',
+    line2: '#03-14, Block B',
+  });
+  assert.equal(joinAddressLines('142 Bedok Rd', '   '), '142 Bedok Rd');
+  assert.equal(joinAddressLines('142 Bedok Rd', '#03-14'), '142 Bedok Rd\n#03-14');
+
+  const formatted = buildStandardAddressFormat({
+    line1: '142 Bedok Rd',
+    line2: '#03-14',
+    city: 'Singapore',
+    country: 'Singapore',
+    phone: '+65 88658403',
+  });
+  assert.ok(formatted.includes('Address Line 1: 142 Bedok Rd'));
+  assert.ok(formatted.includes('Address Line 2: #03-14'));
+  assert.ok(formatted.includes('Tracking Code: [Tracking Code]'));
+});
+
+test('calendar helpers shift months, build aligned grids, group trips, and summarize monthly counts', () => {
+  assert.deepEqual(shiftCalendarMonth(2026, 11, 1), { year: 2027, monthIndex: 0 });
+  assert.deepEqual(shiftCalendarMonth(2027, 0, -1), { year: 2026, monthIndex: 11 });
+
+  assert.equal(toDateKey('2026-12-30'), '2026-12-30');
+  assert.equal(toDateKey('invalid'), '');
+  assert.equal(parseDateKey('2026-02-30'), null);
+  assert.equal(parseDateKey('2026-12-30')?.getDate(), 30);
+
+  const dec2026 = buildCalendarMonthGrid(2026, 11);
+  assert.equal(dec2026.length % 7, 0);
+  const inMonth = dec2026.filter((c) => c.inCurrentMonth);
+  assert.equal(inMonth.length, 31);
+  assert.equal(inMonth[0].dateKey, '2026-12-01');
+  assert.equal(inMonth[30].dateKey, '2026-12-31');
+
+  const seed = createSeedState();
+  const sampleTrips = [
+    { ...seed.trips[0], id: 'c1', departureDate: '2026-12-28T10:00:00', status: 'scheduled' as const },
+    { ...seed.trips[1], id: 'c2', departureDate: '2026-12-28T14:00:00', status: 'boarding' as const },
+    { ...seed.trips[2], id: 'c3', departureDate: '2026-12-20T09:00:00', status: 'departed' as const },
+    { ...seed.trips[3], id: 'c4', departureDate: '2027-01-03T09:00:00', status: 'scheduled' as const },
+  ];
+  const grouped = groupTripsByDateKey(sampleTrips);
+  assert.equal(grouped['2026-12-28'].length, 2);
+  assert.equal(grouped['2026-12-28'][0].id, 'c1');
+  assert.equal(grouped['2026-12-28'][1].id, 'c2');
+
+  const decSummary = getMonthTripSummary(grouped, 2026, 11);
+  assert.equal(decSummary.tripCount, 3);
+  assert.equal(decSummary.activeDays, 2);
+  assert.equal(decSummary.upcomingCount, 2);
+  assert.equal(decSummary.closingSoonCount, 1);
+  assert.equal(decSummary.nextTripInMonth?.id, 'c1');
+
+  const janSummary = getMonthTripSummary(grouped, 2027, 0);
+  assert.equal(janSummary.tripCount, 1);
+  assert.equal(janSummary.activeDays, 1);
+  assert.equal(janSummary.nextTripInMonth?.id, 'c4');
+});
+
+test('admin overview helpers compute booking counts, completeness issues, date scheduling, and duplicated trips', () => {
+  assert.equal(getIsoForDateKey('2027-01-15'), '2027-01-15T06:00:00.000Z');
+
+  const seed = createSeedState();
+  const counts = getTripBookingCounts(seed.bookings, 'trip-bkk-01');
+  assert.equal(counts.total, 2);
+  assert.equal(counts.booked, 0);
+  assert.equal(counts.received, 2);
+  assert.equal(counts.pendingWeighIn, 0);
+
+  const issuesClean = getFacilityCompletenessIssues({
+    facilityAddress: '123 Main St',
+    pickupAddress: '456 Pickup Ave',
+    addressFormatTips: 'Recipient: DropSwift',
+    phone: '+66 123',
+  });
+  assert.equal(issuesClean.issueCount, 0);
+
+  const issuesMissing = getFacilityCompletenessIssues({
+    facilityAddress: '123 Main St',
+    pickupAddress: '   ',
+    addressFormatTips: '',
+    phone: '+66 123',
+  });
+  assert.equal(issuesMissing.missingPickup, true);
+  assert.equal(issuesMissing.missingFormatGuide, true);
+  assert.equal(issuesMissing.missingAddress, false);
+  assert.equal(issuesMissing.issueCount, 2);
+
+  const srcTrip = seed.trips.find((t) => t.id === 'trip-bkk-01')!;
+  const fac = seed.facilities.find((f) => f.id === srcTrip.facilityId)!;
+  const dup = buildDuplicatedTripDraft(srcTrip, seed.trips, fac, 7);
+  assert.notEqual(dup.id, srcTrip.id);
+  assert.notEqual(dup.tripCode, srcTrip.tripCode);
+  assert.equal(dup.status, 'scheduled');
+  assert.equal(dup.rateCard.length, srcTrip.rateCard.length);
+  assert.notEqual(dup.rateCard[0].id, srcTrip.rateCard[0].id);
+  const diffDays =
+    (new Date(dup.departureDate).getTime() - new Date(srcTrip.departureDate).getTime()) /
+    (24 * 60 * 60 * 1000);
+  assert.equal(diffDays, 7);
+});
+
+test('getTripLifecycleAction and performBulkArrive transition only in_transit bookings without adding arrivedAt', () => {
+  assert.equal(getTripLifecycleAction('scheduled'), 'dispatch');
+  assert.equal(getTripLifecycleAction('boarding'), 'dispatch');
+  assert.equal(getTripLifecycleAction('departed'), 'arrive');
+  assert.equal(getTripLifecycleAction('arrived'), 'completed');
+
+  const seed = createSeedState();
+  const baseTrip = { ...seed.trips[0], id: 'trip-life', tripCode: 'BKK-LIFE-01', status: 'departed' as const };
+  const otherTripId = 'trip-other';
+  const ts = '2026-12-26T09:00:00Z';
+
+  const sampleBookings = [
+    { ...seed.bookings[0], id: 'b-booked', tripId: baseTrip.id, status: 'booked' as const },
+    { ...seed.bookings[0], id: 'b-recv', tripId: baseTrip.id, status: 'received' as const },
+    { ...seed.bookings[0], id: 'b-transit', tripId: baseTrip.id, status: 'in_transit' as const },
+    { ...seed.bookings[0], id: 'b-ready', tripId: baseTrip.id, status: 'ready_for_pickup' as const },
+    { ...seed.bookings[0], id: 'b-done', tripId: baseTrip.id, status: 'delivered' as const },
+    { ...seed.bookings[0], id: 'b-other', tripId: otherTripId, status: 'in_transit' as const },
+  ];
+
+  const result = performBulkArrive(baseTrip, sampleBookings, ts);
+  assert.equal(result.updatedTrip.status, 'arrived');
+  assert.equal('arrivedAt' in result.updatedTrip, false);
+  assert.equal(result.arrivedCount, 1);
+
+  assert.equal(result.updatedBookings.find((b) => b.id === 'b-booked')?.status, 'booked');
+  assert.equal(result.updatedBookings.find((b) => b.id === 'b-recv')?.status, 'received');
+  assert.equal(result.updatedBookings.find((b) => b.id === 'b-ready')?.status, 'ready_for_pickup');
+  assert.equal(result.updatedBookings.find((b) => b.id === 'b-done')?.status, 'delivered');
+  assert.equal(result.updatedBookings.find((b) => b.id === 'b-other')?.status, 'in_transit');
+
+  const transitioned = result.updatedBookings.find((b) => b.id === 'b-transit')!;
+  assert.equal(transitioned.status, 'ready_for_pickup');
+  assert.equal(transitioned.updatedAt, ts);
+  const lastEvent = transitioned.timeline[transitioned.timeline.length - 1];
+  assert.equal(lastEvent.status, 'ready_for_pickup');
+  assert.equal(lastEvent.timestamp, ts);
+  assert.ok(lastEvent.note.includes(baseTrip.tripCode));
+});
+
+
+

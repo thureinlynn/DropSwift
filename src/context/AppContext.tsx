@@ -53,6 +53,7 @@ import {
   generateTrackingCode,
   generateUniqueTripCode,
   isTripCodeUnique,
+  performBulkArrive,
   performBulkDispatch,
   sortTripsByNearestDeparture,
   type StatusPricingConfirmation,
@@ -136,6 +137,9 @@ interface AppContextValue {
   bulkDispatchTrip: (
     tripId: string,
   ) => Promise<{ dispatchedCount: number; tripCode: string } | null>;
+  bulkArriveTrip: (
+    tripId: string,
+  ) => Promise<{ arrivedCount: number; tripCode: string } | null>;
   updateUserRole: (targetUserId: string, nextRole: 'user' | 'admin') => Promise<AuthResult>;
   seedInitialCatalog: () => Promise<{ ok: boolean; facilitiesCount?: number; tripsCount?: number; error?: string }>;
 }
@@ -836,6 +840,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [bookings, facilitiesById, trips],
   );
 
+  const bulkArriveTrip = useCallback(
+    async (tripId: string) => {
+      const trip = trips.find((t) => t.id === tripId);
+      if (!trip || trip.status === 'arrived') return null;
+      const result = performBulkArrive(trip, bookings);
+      const changedBookings = result.updatedBookings.filter((updated) => {
+        const prev = bookings.find((b) => b.id === updated.id);
+        return prev && prev.status !== updated.status;
+      });
+      await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
+      return { arrivedCount: result.arrivedCount, tripCode: trip.tripCode };
+    },
+    [bookings, trips],
+  );
+
   const updateUserRole = useCallback(
     async (targetUserId: string, nextRole: 'user' | 'admin'): Promise<AuthResult> => {
       if (!currentUser || !isAdmin) {
@@ -896,6 +915,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteBooking,
       updatePackageStatus,
       bulkDispatchTrip,
+      bulkArriveTrip,
       updateUserRole,
       seedInitialCatalog,
     }),
@@ -925,6 +945,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteBooking,
       updatePackageStatus,
       bulkDispatchTrip,
+      bulkArriveTrip,
       updateUserRole,
       seedInitialCatalog,
     ],

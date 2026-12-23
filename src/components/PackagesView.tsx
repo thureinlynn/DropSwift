@@ -17,7 +17,6 @@ import {
   canUserManageBooking,
   formatDateTime,
   formatShortDate,
-  getHubIata,
   isPricingConfirmed,
   STATUS_SEQUENCE,
 } from '../utils/cargoLogic';
@@ -25,6 +24,7 @@ import { formatMoney, formatPricePair } from '../utils/currency';
 import { BookingItemsEditorModal } from './BookingItemsEditorModal';
 import { CopyButton } from './CopyButton';
 import { CountryFlag } from './CountryFlag';
+import { FormattedAddress, FormattedAddressGuide } from './FormattedAddress';
 
 const STATUS_TEXT_COLOR: Record<PackageStatus, string> = {
   booked: 'text-amber-700 dark:text-amber-300',
@@ -46,7 +46,7 @@ export function PackagesView({
   onConsumeInitialSelection,
 }: PackagesViewProps) {
   const { currentUser, state, facilitiesById, updateBookingDetails, deleteBooking } = useApp();
-  const { t, packageStatusLabel, packageStageShortLabel } = useI18n();
+  const { t, regionLabel, packageStatusLabel, packageStageShortLabel } = useI18n();
   const [statusFilter, setStatusFilter] = useState<'all' | PackageStatus>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingBooking, setEditingBooking] = useState<PackageBooking | null>(null);
@@ -88,7 +88,8 @@ export function PackagesView({
   if (selectedBooking) {
     const trip = state.trips.find((tTrip) => tTrip.id === selectedBooking.tripId);
     const facility = facilitiesById[selectedBooking.facilityId];
-    const originIata = getHubIata(facility, trip?.tripCode);
+    const originCountry =
+      facility?.country || (facility ? regionLabel(facility.region) : trip?.originCity || 'Origin');
     const confirmed = isPricingConfirmed(selectedBooking);
     const subtotalPair = formatPricePair(
       selectedBooking.subtotal,
@@ -147,8 +148,8 @@ export function PackagesView({
                     <CountryFlag region={facility?.region} className="h-3.5 w-5" />
                     {selectedBooking.trackingCode}
                   </p>
-                  <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight">
-                    {originIata} → RGN
+                  <h1 className="mt-1 font-display text-xl font-extrabold tracking-tight sm:text-2xl">
+                    {originCountry} → {t('destinationMyanmar')}
                   </h1>
                   <p className="text-xs text-sky-100">
                     {facility?.city || trip?.originCity || 'Origin'} · {trip?.tripCode || '—'}
@@ -203,9 +204,14 @@ export function PackagesView({
                       ariaLabel={`${t('copyBtn')} ${t('facilityDropOffAddr')}`}
                     />
                   </div>
-                  <p className="mt-1.5 select-all text-sm font-extrabold leading-relaxed text-[#0B3C5D] dark:text-white">
-                    {facility.facilityAddress}
-                  </p>
+                  <div className="mt-1.5">
+                    <FormattedAddress
+                      address={facility.facilityAddress}
+                      city={facility.city}
+                      country={facility.country}
+                      showCityCountry
+                    />
+                  </div>
                 </div>
                 {personalizedTips && (
                   <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 p-3 dark:border-amber-500/25 dark:bg-amber-950/30">
@@ -220,9 +226,7 @@ export function PackagesView({
                         ariaLabel={t('copyFormatBtn')}
                       />
                     </div>
-                    <p className="mt-1.5 whitespace-pre-line text-xs font-medium leading-relaxed text-amber-950/90 dark:text-amber-100/90">
-                      {personalizedTips}
-                    </p>
+                    <FormattedAddressGuide text={personalizedTips} />
                   </div>
                 )}
               </section>
@@ -557,7 +561,9 @@ export function PackagesView({
           {filteredBookings.map((booking) => {
             const trip = state.trips.find((tTrip) => tTrip.id === booking.tripId);
             const facility = facilitiesById[booking.facilityId];
-            const originIata = getHubIata(facility, trip?.tripCode);
+            const originCountry =
+              facility?.country ||
+              (facility ? regionLabel(facility.region) : trip?.originCity || 'Origin');
             const confirmed = isPricingConfirmed(booking);
             const totalPair = formatPricePair(
               booking.totalAmount,
@@ -585,10 +591,10 @@ export function PackagesView({
 
                   <div className="mt-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="flex items-center gap-2 font-display text-lg font-extrabold text-[#0B3C5D] dark:text-white">
-                        {originIata}
-                        <Plane className="h-3.5 w-3.5 text-[#F26430]" aria-hidden="true" />
-                        RGN
+                      <p className="flex items-center gap-1.5 truncate font-display text-base font-extrabold text-[#0B3C5D] dark:text-white">
+                        <span className="truncate">{originCountry}</span>
+                        <Plane className="h-3.5 w-3.5 shrink-0 text-[#F26430]" aria-hidden="true" />
+                        <span className="truncate">{t('destinationMyanmar')}</span>
                       </p>
                       <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                         {booking.items.length}{' '}
