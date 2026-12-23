@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyAutoTripStatus,
   buildCalendarMonthGrid,
   buildDuplicatedTripDraft,
   buildStandardAddressFormat,
@@ -25,12 +26,14 @@ import {
   groupBookingsByTrip,
   groupTripsByDateKey,
   isPricingConfirmed,
+  isTripClosed,
   isTripCodeUnique,
   joinAddressLines,
   paginateItems,
   parseDateKey,
   performBulkArrive,
   performBulkDispatch,
+  resolveEffectiveTripStatus,
   shiftCalendarMonth,
   sortTripsByNearestDeparture,
   splitAccountsByRole,
@@ -545,7 +548,10 @@ test('admin overview helpers compute booking counts, completeness issues, date s
   const dup = buildDuplicatedTripDraft(srcTrip, seed.trips, fac, 7);
   assert.notEqual(dup.id, srcTrip.id);
   assert.notEqual(dup.tripCode, srcTrip.tripCode);
-  assert.equal(dup.status, 'scheduled');
+  assert.equal(
+    dup.status,
+    resolveEffectiveTripStatus({ status: 'scheduled', departureDate: dup.departureDate }),
+  );
   assert.equal(dup.rateCard.length, srcTrip.rateCard.length);
   assert.notEqual(dup.rateCard[0].id, srcTrip.rateCard[0].id);
   const diffDays =
@@ -592,6 +598,58 @@ test('getTripLifecycleAction and performBulkArrive transition only in_transit bo
   assert.equal(lastEvent.status, 'ready_for_pickup');
   assert.equal(lastEvent.timestamp, ts);
   assert.ok(lastEvent.note.includes(baseTrip.tripCode));
+  assert.equal(result.unmovedCount, 2); // booked + received
+});
+
+test('resolveEffectiveTripStatus auto-transitions Open -> Closing Soon within 7 days and locks Departed/Arrived', () => {
+  const now = new Date('2026-12-23T00:00:00Z').getTime();
+
+  // > 7 days out -> scheduled (Open for Booking)
+  assert.equal(
+    resolveEffectiveTripStatus({ status: 'scheduled', departureDate: '2026-12-31T00:00:00Z' }, now),
+    'scheduled',
+  );
+  // Even if stored as 'boarding', >7 days out corrects back to 'scheduled'
+  assert.equal(
+    resolveEffectiveTripStatus({ status: 'boarding', departureDate: '2027-01-05T00:00:00Z' }, now),
+    'scheduled',
+  );
+  // Exactly 7 days out -> boarding (Closing Soon)
+  assert.equal(
+    resolveEffectiveTripStatus({ status: 'scheduled', departureDate: '2026-12-30T00:00:00Z' }, now),
+    'boarding',
+  );
+  // 2 days out -> boarding (Closing Soon)
+  assert.equal(
+    resolveEffectiveTripStatus({ status: 'scheduled', departureDate: '2026-12-25T00:00:00Z' }, now),
+    'boarding',
+  );
+  // Authoritative persisted milestones are never overridden by date
+  assert.equal(
+    resolveEffectiveTripStatus({ status: 'departed', departureDate: '2027-01-20T00:00:00Z' }, now),
+    'departed',
+  );
+  assert.equal(
+    resolveEffectiveTripStatus({ status: 'arrived', departureDate: '2027-01-20T00:00:00Z' }, now),
+    'arrived',
+  );
+
+  assert.equal(isTripClosed('scheduled'), false);
+  assert.equal(isTripClosed('boarding'), false);
+  assert.equal(isTripClosed('departed'), true);
+  assert.equal(isTripClosed('arrived'), true);
+
+  const seed = createSeedState();
+  const soonTrip = { ...seed.trips[0], status: 'scheduled' as const, departureDate: '2026-12-28T00:00:00Z' };
+  const auto = applyAutoTripStatus(soonTrip, now);
+  assert.equal(auto.status, 'boarding');
+  assert.equal(soonTrip.status, 'scheduled'); // immutable
+
+  // Guard: performBulkDispatch must NOT regress an arrived trip
+  const arrivedTrip = { ...seed.trips[0], id: 'trip-done', status: 'arrived' as const };
+  const guarded = performBulkDispatch(arrivedTrip, seed.bookings, 'Bangkok', '2026-12-29T00:00:00Z');
+  assert.equal(guarded.updatedTrip.status, 'arrived');
+  assert.equal(guarded.dispatchedCount, 0);
 });
 
 

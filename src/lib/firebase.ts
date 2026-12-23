@@ -63,7 +63,7 @@ function createFirestoreClient(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
       },
       normalizedDatabaseId,
     );
@@ -193,14 +193,20 @@ export async function testConnection(): Promise<boolean> {
   try {
     return await attempt();
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const message = error instanceof Error ? error.message : String(error);
+    const isTransient =
+      message.includes('the client is offline') ||
+      message.includes('Could not reach Cloud Firestore backend') ||
+      message.includes('unavailable');
+    if (isTransient) {
       try {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await new Promise((resolve) => setTimeout(resolve, 2000));
         return await attempt();
       } catch (retryError) {
+        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
         if (
-          retryError instanceof Error &&
-          retryError.message.includes('the client is offline')
+          retryMsg.includes('the client is offline') ||
+          retryMsg.includes('Could not reach Cloud Firestore backend')
         ) {
           console.warn(
             'Firestore could not establish a live connection yet. Retrying automatically via listeners.',
@@ -214,4 +220,9 @@ export async function testConnection(): Promise<boolean> {
 }
 
 void testConnection();
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void testConnection();
+  });
+}
 

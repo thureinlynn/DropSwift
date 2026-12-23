@@ -47,14 +47,17 @@ import type {
   UserGender,
 } from '../types/domain';
 import {
+  applyAutoTripStatus,
   calculateBookingTotals,
   calculateTotalWeightKg,
   canChangeAccountRole,
   generateTrackingCode,
   generateUniqueTripCode,
+  isTripClosed,
   isTripCodeUnique,
   performBulkArrive,
   performBulkDispatch,
+  resolveEffectiveTripStatus,
   sortTripsByNearestDeparture,
   type StatusPricingConfirmation,
   updateBookingStatusWithTimeline,
@@ -136,10 +139,10 @@ interface AppContextValue {
   ) => Promise<AuthResult>;
   bulkDispatchTrip: (
     tripId: string,
-  ) => Promise<{ dispatchedCount: number; tripCode: string } | null>;
+  ) => Promise<{ dispatchedCount: number; remainingBookedCount: number; tripCode: string } | null>;
   bulkArriveTrip: (
     tripId: string,
-  ) => Promise<{ arrivedCount: number; tripCode: string } | null>;
+  ) => Promise<{ arrivedCount: number; unmovedCount: number; tripCode: string } | null>;
   updateUserRole: (targetUserId: string, nextRole: 'user' | 'admin') => Promise<AuthResult>;
   seedInitialCatalog: () => Promise<{ ok: boolean; facilitiesCount?: number; tripsCount?: number; error?: string }>;
 }
@@ -222,18 +225,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let seenFacilities = false;
     let seenTrips = false;
+    let settled = false;
     const markLoaded = () => {
-      if (seenFacilities && seenTrips) setIsCatalogLoaded(true);
+      if (seenFacilities && seenTrips) {
+        settled = true;
+        setIsCatalogLoaded(true);
+      }
     };
+
+    const loadTimeout = window.setTimeout(() => {
+      if (!settled) {
+        setIsCatalogLoaded(true);
+        setCatalogError((curr) =>
+          curr ?? 'Connection to Firestore timed out. Retrying automatically in the background.',
+        );
+      }
+    }, 10000);
 
     const unsub = subscribePublicCatalog({
       onFacilities: (list) => {
+        window.clearTimeout(loadTimeout);
         setFacilities(list);
         setCatalogError(null);
         seenFacilities = true;
         markLoaded();
       },
       onTrips: (list) => {
+        window.clearTimeout(loadTimeout);
         setTrips(list);
         setCatalogError(null);
         seenTrips = true;
@@ -249,6 +267,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }));
       },
       onError: (err) => {
+        window.clearTimeout(loadTimeout);
+        settled = true;
         setCatalogError(
           getFirebaseErrorMessage(
             err,
@@ -259,7 +279,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
     });
 
-    return () => unsub();
+    return () => {
+      window.clearTimeout(loadTimeout);
+      unsub();
+    };
   }, []);
 
   // Subscribe to Firebase Auth state
@@ -361,15 +384,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return currentUser ? [currentUser] : [];
   }, [allUsers, currentUser, isAdmin]);
 
+  // Single source of truth: derive Open for Booking vs Closing Soon from departure date
+  // while keeping persisted Departed / Arrived milestones authoritative.
+  const effectiveTrips = useMemo(
+    () => trips.map((trip) => applyAutoTripStatus(trip)),
+    [trips],
+  );
+
   const state = useMemo<AppDataState>(
     () => ({
       facilities,
-      trips,
+      trips: effectiveTrips,
       bookings,
       users: usersForState,
       settings,
     }),
-    [bookings, facilities, settings, trips, usersForState],
+    [bookings, effectiveTrips, facilities, settings, usersForState],
   );
 
   const facilitiesById = useMemo(() => {
@@ -378,7 +408,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return map;
   }, [facilities]);
 
-  const sortedTrips = useMemo(() => sortTripsByNearestDeparture(trips), [trips]);
+  const sortedTrips = useMemo(() => sortTripsByNearestDeparture(effectiveTrips), [effectiveTrips]);
 
   const signInWithEmail = useCallback(
     async (email: string, password: string): Promise<AuthResult> => {
@@ -599,8 +629,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!currentUser || !firebaseUser) {
         return { ok: false, error: 'Please sign in before booking.' };
       }
-      const trip = trips.find((t) => t.id === input.tripId);
-      if (!trip || trip.status === 'departed' || trip.status === 'arrived') {
+      const trip = effectiveTrips.find((t) => t.id === input.tripId);
+      const departureMs = trip ? new Date(trip.departureDate).getTime() : NaN;
+      if (
+        !trip ||
+        isTripClosed(trip.status) ||
+        (!Number.isNaN(departureMs) && departureMs <= Date.now())
+      ) {
         return { ok: false, error: 'This trip is no longer open for booking.' };
       }
       const facility = facilitiesById[trip.facilityId];
@@ -655,7 +690,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save booking.') };
       }
     },
-    [bookings, currentUser, facilitiesById, firebaseUser, settings.customFxToMmk, trips],
+    [bookings, currentUser, effectiveTrips, facilitiesById, firebaseUser, settings.customFxToMmk],
   );
 
   const saveFacility = useCallback(
@@ -688,12 +723,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (trip: ShipmentTrip): Promise<AuthResult> => {
       try {
         const facility = facilities.find((f) => f.id === trip.facilityId);
+        const existing = trips.find((t) => t.id === trip.id);
         const normalizedCode = trip.tripCode.trim().toUpperCase();
         const safeCode =
           normalizedCode && isTripCodeUnique(normalizedCode, trips, trip.id)
             ? normalizedCode
             : generateUniqueTripCode(facility, trip.departureDate, trips, trip.id);
-        await upsertTripDoc({ ...trip, tripCode: safeCode });
+        // Never allow regressing an already-departed/arrived trip back to pre-dispatch status.
+        const baseStatus =
+          existing && isTripClosed(existing.status) ? existing.status : 'scheduled';
+        const autoStatus = resolveEffectiveTripStatus({
+          status: baseStatus,
+          departureDate: trip.departureDate,
+        });
+        await upsertTripDoc({
+          ...trip,
+          tripCode: safeCode,
+          status: autoStatus,
+          departedAt:
+            existing?.departedAt ?? (autoStatus === 'departed' ? trip.departedAt : undefined),
+        });
         return { ok: true };
       } catch (err) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save trip.') };
@@ -822,8 +871,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const bulkDispatchTrip = useCallback(
     async (tripId: string) => {
-      const trip = trips.find((t) => t.id === tripId);
-      if (!trip) return null;
+      const trip = effectiveTrips.find((t) => t.id === tripId);
+      if (!trip || isTripClosed(trip.status)) return null;
       const facility = facilitiesById[trip.facilityId];
       const result = performBulkDispatch(
         trip,
@@ -835,24 +884,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return prev && prev.status !== updated.status;
       });
       await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
-      return { dispatchedCount: result.dispatchedCount, tripCode: trip.tripCode };
+      return {
+        dispatchedCount: result.dispatchedCount,
+        remainingBookedCount: result.remainingBookedCount,
+        tripCode: trip.tripCode,
+      };
     },
-    [bookings, facilitiesById, trips],
+    [bookings, effectiveTrips, facilitiesById],
   );
 
   const bulkArriveTrip = useCallback(
     async (tripId: string) => {
-      const trip = trips.find((t) => t.id === tripId);
-      if (!trip || trip.status === 'arrived') return null;
+      const trip = effectiveTrips.find((t) => t.id === tripId);
+      if (!trip || trip.status !== 'departed') return null;
       const result = performBulkArrive(trip, bookings);
       const changedBookings = result.updatedBookings.filter((updated) => {
         const prev = bookings.find((b) => b.id === updated.id);
         return prev && prev.status !== updated.status;
       });
       await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
-      return { arrivedCount: result.arrivedCount, tripCode: trip.tripCode };
+      return {
+        arrivedCount: result.arrivedCount,
+        unmovedCount: result.unmovedCount,
+        tripCode: trip.tripCode,
+      };
     },
-    [bookings, trips],
+    [bookings, effectiveTrips],
   );
 
   const updateUserRole = useCallback(

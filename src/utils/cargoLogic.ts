@@ -31,6 +31,46 @@ export const TRIP_STATUS_LABELS: Record<ShipmentTrip['status'], string> = {
   arrived: 'Arrived',
 };
 
+export const CLOSING_SOON_WINDOW_DAYS = 7;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export function isTripClosed(status: ShipmentTrip['status']): boolean {
+  return status === 'departed' || status === 'arrived';
+}
+
+/**
+ * Single source of truth for trip status:
+ * - 'departed' and 'arrived' are authoritative persisted lifecycle milestones.
+ * - Pre-dispatch trips automatically switch between 'scheduled' (Open for Booking)
+ *   and 'boarding' (Closing Soon) when within 7 days of departureDate.
+ */
+export function resolveEffectiveTripStatus(
+  trip: Pick<ShipmentTrip, 'status' | 'departureDate'>,
+  referenceNow: number = Date.now(),
+): ShipmentTrip['status'] {
+  if (trip.status === 'departed' || trip.status === 'arrived') {
+    return trip.status;
+  }
+  const departureMs = new Date(trip.departureDate).getTime();
+  if (Number.isNaN(departureMs)) {
+    return 'scheduled';
+  }
+  const msUntilDeparture = departureMs - referenceNow;
+  if (msUntilDeparture <= CLOSING_SOON_WINDOW_DAYS * MS_PER_DAY) {
+    return 'boarding';
+  }
+  return 'scheduled';
+}
+
+export function applyAutoTripStatus(
+  trip: ShipmentTrip,
+  referenceNow: number = Date.now(),
+): ShipmentTrip {
+  const effectiveStatus = resolveEffectiveTripStatus(trip, referenceNow);
+  if (effectiveStatus === trip.status) return trip;
+  return { ...trip, status: effectiveStatus };
+}
+
 export function getHubIata(
   facility?: Pick<Facility, 'code' | 'id' | 'region'> | null,
   tripCode?: string,
@@ -200,6 +240,7 @@ export interface BulkDispatchResult {
   updatedTrip: ShipmentTrip;
   updatedBookings: PackageBooking[];
   dispatchedCount: number;
+  remainingBookedCount: number;
 }
 
 export function performBulkDispatch(
@@ -208,6 +249,18 @@ export function performBulkDispatch(
   facilityCity: string,
   timestamp: string = new Date().toISOString(),
 ): BulkDispatchResult {
+  // Prevent regressing an already-arrived trip back to departed.
+  if (trip.status === 'arrived') {
+    return {
+      updatedTrip: trip,
+      updatedBookings: bookings,
+      dispatchedCount: 0,
+      remainingBookedCount: bookings.filter(
+        (b) => b.tripId === trip.id && b.status === 'booked',
+      ).length,
+    };
+  }
+
   const updatedTrip: ShipmentTrip = {
     ...trip,
     status: 'departed',
@@ -215,9 +268,17 @@ export function performBulkDispatch(
   };
 
   let dispatchedCount = 0;
+  let remainingBookedCount = 0;
 
   const updatedBookings = bookings.map((booking) => {
-    if (booking.tripId !== trip.id || booking.status !== 'received') {
+    if (booking.tripId !== trip.id) {
+      return booking;
+    }
+    if (booking.status === 'booked') {
+      remainingBookedCount += 1;
+      return booking;
+    }
+    if (booking.status !== 'received') {
       return booking;
     }
     dispatchedCount += 1;
@@ -239,6 +300,7 @@ export function performBulkDispatch(
     updatedTrip,
     updatedBookings,
     dispatchedCount,
+    remainingBookedCount,
   };
 }
 
@@ -256,6 +318,7 @@ export interface BulkArriveResult {
   updatedTrip: ShipmentTrip;
   updatedBookings: PackageBooking[];
   arrivedCount: number;
+  unmovedCount: number;
 }
 
 export function performBulkArrive(
@@ -270,10 +333,18 @@ export function performBulkArrive(
   };
 
   let arrivedCount = 0;
+  let unmovedCount = 0;
   const destinationLocation = trip.destinationCity?.trim() || 'Destination Hub';
 
   const updatedBookings = bookings.map((booking) => {
-    if (booking.tripId !== trip.id || booking.status !== 'in_transit') {
+    if (booking.tripId !== trip.id) {
+      return booking;
+    }
+    if (booking.status === 'booked' || booking.status === 'received') {
+      unmovedCount += 1;
+      return booking;
+    }
+    if (booking.status !== 'in_transit') {
       return booking;
     }
     arrivedCount += 1;
@@ -295,6 +366,7 @@ export function performBulkArrive(
     updatedTrip,
     updatedBookings,
     arrivedCount,
+    unmovedCount,
   };
 }
 
@@ -859,7 +931,7 @@ export function buildDuplicatedTripDraft(
     tripCode: generateUniqueTripCode(facility ?? sourceTrip.tripCode, departureIso, existingTrips),
     departureDate: departureIso,
     cutoffDate: computeDefaultCutoffDate(departureIso),
-    status: 'scheduled',
+    status: resolveEffectiveTripStatus({ status: 'scheduled', departureDate: departureIso }),
     departedAt: undefined,
     rateCard: sourceTrip.rateCard.map((r, idx) => ({
       ...r,

@@ -19,6 +19,7 @@ import type { Facility, RegionCode, ShipmentTrip } from '../types/domain';
 import {
   filterActiveUpcomingTrips,
   formatShortDate,
+  isTripClosed,
 } from '../utils/cargoLogic';
 import { formatPricePair } from '../utils/currency';
 
@@ -233,9 +234,11 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                   const rateDisplay = lowestRate
                     ? formatPricePair(lowestRate.rate, facility.currency, facility.mmkFxRate, state.settings)
                     : null;
-                  const isDeparted = trip.status === 'departed';
+                  const isDeparted = isTripClosed(trip.status);
                   const isUrgent = trip.status === 'boarding';
-                  const daysLabel = isDeparted ? t('tripDeparted') : daysUntilLabel(trip.departureDate);
+                  const daysLabel = isDeparted
+                    ? tripStatusLabel(trip.status)
+                    : daysUntilLabel(trip.departureDate);
                   const isSoon = isUrgent || daysLabel === t('dayTomorrow') || daysLabel === t('dayToday');
                   const originCountry = facility.country || regionLabel(facility.region);
 
@@ -564,7 +567,7 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
             <div className="pb-safe shrink-0 border-t border-slate-100 bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-[#0D2134]">
               <button
                 type="button"
-                disabled={activeTrip.status === 'departed'}
+                disabled={isTripClosed(activeTrip.status)}
                 onClick={() => {
                   const tTrip = activeTrip;
                   const f = activeFacility;
@@ -573,7 +576,11 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                 }}
                 className="pressable min-h-[48px] w-full rounded-2xl bg-[#F26430] text-sm font-bold text-white shadow-sm hover:bg-[#DC501F] disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800"
               >
-                {activeTrip.status === 'departed' ? t('tripAlreadyDeparted') : t('bookShipment')}
+                {activeTrip.status === 'arrived'
+                  ? t('tripAlreadyArrived')
+                  : activeTrip.status === 'departed'
+                    ? t('tripAlreadyDeparted')
+                    : t('bookShipment')}
               </button>
             </div>
             </div>

@@ -92,6 +92,7 @@ const EN = {
   hoursLabel: 'Hours',
   bookShipment: 'Book Shipment',
   tripAlreadyDeparted: 'Trip Already Departed',
+  tripAlreadyArrived: 'Trip Already Arrived',
 
   // Booking Modal
   bookingModalTitle: 'Book Shipment ({origin} → {destination})',
@@ -413,6 +414,12 @@ const EN = {
   facilityLabel: 'Facility',
   departureDateLabel: 'Departure Date',
   estDurationLabel: 'Est. Duration',
+  autoStatusLabel: 'Status (Auto)',
+  autoStatusHintPreDispatch:
+    'Auto: Open for Booking (>7 days out), Closing Soon (within 7 days), Departed on Bulk Dispatch.',
+  autoStatusHintClosed:
+    'Locked after dispatch/arrival to protect live shipment tracking.',
+  errCutoffAfterDeparture: 'Cargo cutoff date must be on or before the departure date.',
   rateCardItemsLabel: 'Rate Card Items',
   addRateRow: '+ Add rate row',
   editBookingItems: 'Edit Booking & Items',
@@ -530,6 +537,7 @@ const MY: Record<TranslationKey, string> = {
   hoursLabel: 'ဖွင့်လှစ်ချိန်',
   bookShipment: 'ပို့ဆောင်မှု ဘွတ်ကင်တင်ရန်',
   tripAlreadyDeparted: 'ခရီးစဉ် ထွက်ခွာပြီးပါပြီ',
+  tripAlreadyArrived: 'ခရီးစဉ် ရောက်ရှိပြီးပါပြီ',
 
   // Booking Modal
   bookingModalTitle: 'ပို့ဆောင်မှု ဘွတ်ကင်တင်ရန် ({origin} → {destination})',
@@ -851,6 +859,12 @@ const MY: Record<TranslationKey, string> = {
   facilityLabel: 'စခန်း',
   departureDateLabel: 'ထွက်ခွာမည့်ရက်',
   estDurationLabel: 'ခန့်မှန်း ကြာချိန်',
+  autoStatusLabel: 'အခြေအနေ (အလိုအလျောက်)',
+  autoStatusHintPreDispatch:
+    'အလိုအလျောက်: ၇ ရက်ထက်ကျော်လျှင် ဘွတ်ကင်ဖွင့်ထားသည်၊ ၇ ရက်အတွင်းဆိုလျှင် ပိတ်ရန်နီးကပ်၊ အစုလိုက်ထွက်ခွာနှိပ်မှ ထွက်ခွာပြီး။',
+  autoStatusHintClosed:
+    'ပို့ဆောင်နေဆဲ မှတ်တမ်းများကို ကာကွယ်ရန် ထွက်ခွာ/ရောက်ရှိပြီးပါက ပြောင်း၍မရပါ။',
+  errCutoffAfterDeparture: 'ပစ္စည်းလက်ခံနောက်ဆုံးရက်သည် ထွက်ခွာမည့်ရက်ထက် မကျော်ရပါ။',
   rateCardItemsLabel: 'နှုန်းထားဇယား ပစ္စည်းများ',
   addRateRow: '+ နှုန်းထားတန်း ထည့်ရန်',
   editBookingItems: 'ဘွတ်ကင်နှင့် ပစ္စည်းများ ပြင်ရန်',

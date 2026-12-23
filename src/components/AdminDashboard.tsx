@@ -53,8 +53,10 @@ import {
   getTripLifecycleAction,
   groupBookingsByTrip,
   isPricingConfirmed,
+  isTripClosed,
   joinAddressLines,
   paginateItems,
+  resolveEffectiveTripStatus,
   splitAccountsByRole,
   splitAddressLines,
   STATUS_SEQUENCE,
@@ -365,11 +367,14 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     try {
       const result = await bulkDispatchTrip(trip.id);
       if (!result) return;
-      showToast(
-        `Trip ${result.tripCode} marked departed. ${result.dispatchedCount} received ${
-          result.dispatchedCount === 1 ? 'package' : 'packages'
-        } moved to In Transit.`,
-      );
+      const baseMsg = `Trip ${result.tripCode} marked departed. ${result.dispatchedCount} received ${
+        result.dispatchedCount === 1 ? 'package' : 'packages'
+      } moved to In Transit.`;
+      const warnMsg =
+        result.remainingBookedCount > 0
+          ? ` (${result.remainingBookedCount} booked still awaiting weigh-in)`
+          : '';
+      showToast(`${baseMsg}${warnMsg}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Bulk dispatch failed.');
     }
@@ -379,11 +384,14 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     try {
       const result = await bulkArriveTrip(trip.id);
       if (!result) return;
-      showToast(
-        `Trip ${result.tripCode} marked arrived. ${result.arrivedCount} in-transit ${
-          result.arrivedCount === 1 ? 'package' : 'packages'
-        } moved to Ready for Pickup.`,
-      );
+      const baseMsg = `Trip ${result.tripCode} marked arrived. ${result.arrivedCount} in-transit ${
+        result.arrivedCount === 1 ? 'package' : 'packages'
+      } moved to Ready for Pickup.`;
+      const warnMsg =
+        result.unmovedCount > 0
+          ? ` (${result.unmovedCount} still booked/received and not moved)`
+          : '';
+      showToast(`${baseMsg}${warnMsg}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not mark trip arrived.');
     }
@@ -450,7 +458,8 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     if (presetDateKey) {
       departureIso = getIsoForDateKey(presetDateKey);
     } else {
-      const defaultDeparture = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+      // Default to +10 days so new trips start as Open for Booking (>7 days out).
+      const defaultDeparture = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
       defaultDeparture.setUTCHours(6, 0, 0, 0);
       departureIso = defaultDeparture.toISOString();
     }
@@ -466,7 +475,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
         departureDate: departureIso,
         cutoffDate: computeDefaultCutoffDate(departureIso),
         estimatedDurationDays: '2–4 days',
-        status: 'scheduled',
+        status: resolveEffectiveTripStatus({ status: 'scheduled', departureDate: departureIso }),
         rateCard: [
           { id: `r-${Date.now()}`, itemType: 'General Cargo', unit: 'kg', rate: 10, minCharge: 10 },
         ],
@@ -2481,14 +2490,23 @@ function TripEditorModal({
     if (!dateStr) return;
     const departureIso = `${dateStr}T06:00:00Z`;
     const fac = facilities.find((f) => f.id === draft.facilityId);
-    setDraft((prev) => ({
-      ...prev,
-      departureDate: departureIso,
-      cutoffDate: isNew ? computeDefaultCutoffDate(departureIso) : prev.cutoffDate,
-      tripCode: isNew
-        ? generateUniqueTripCode(fac, departureIso, existingTrips, prev.id)
-        : prev.tripCode,
-    }));
+    setDraft((prev) => {
+      const nextStatus = isTripClosed(prev.status)
+        ? prev.status
+        : resolveEffectiveTripStatus({ status: 'scheduled', departureDate: departureIso });
+      const prevCutoff = prev.cutoffDate.slice(0, 10);
+      const nextCutoff =
+        isNew || prevCutoff > dateStr ? computeDefaultCutoffDate(departureIso) : prev.cutoffDate;
+      return {
+        ...prev,
+        departureDate: departureIso,
+        cutoffDate: nextCutoff,
+        status: nextStatus,
+        tripCode: isNew
+          ? generateUniqueTripCode(fac, departureIso, existingTrips, prev.id)
+          : prev.tripCode,
+      };
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -2503,11 +2521,19 @@ function TripEditorModal({
       setError('Trip code must be at least 4 characters.');
       return;
     }
+    if (draft.cutoffDate.slice(0, 10) > draft.departureDate.slice(0, 10)) {
+      setError(t('errCutoffAfterDeparture'));
+      return;
+    }
     const fac = facilities.find((f) => f.id === draft.facilityId);
+    const computedStatus = isTripClosed(draft.status)
+      ? draft.status
+      : resolveEffectiveTripStatus({ status: 'scheduled', departureDate: draft.departureDate });
     setSaving(true);
     try {
       const res = await onSave({
         ...draft,
+        status: computedStatus,
         originCity: draft.originCity.trim() || fac?.city || 'Origin',
       });
       if (!res.ok) {
@@ -2579,17 +2605,39 @@ function TripEditorModal({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('colStatus')}</label>
-            <select
-              value={draft.status}
-              onChange={(e) => setDraft({ ...draft, status: e.target.value as ShipmentTrip['status'] })}
-              className={fieldCls}
-            >
-              <option value="scheduled">{tripStatusLabel('scheduled')}</option>
-              <option value="boarding">{tripStatusLabel('boarding')}</option>
-              <option value="departed">{tripStatusLabel('departed')}</option>
-              <option value="arrived">{tripStatusLabel('arrived')}</option>
-            </select>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+              {t('autoStatusLabel')}
+            </label>
+            {(() => {
+              const liveStatus = isTripClosed(draft.status)
+                ? draft.status
+                : resolveEffectiveTripStatus({
+                    status: 'scheduled',
+                    departureDate: draft.departureDate,
+                  });
+              const toneCls =
+                liveStatus === 'boarding'
+                  ? 'border-orange-200 bg-orange-50 text-[#C2410C] dark:border-orange-500/30 dark:bg-orange-950/40 dark:text-orange-300'
+                  : liveStatus === 'departed'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : liveStatus === 'arrived'
+                      ? 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      : 'border-[#0A7EA4]/25 bg-[#E9F5FA] text-[#0B3C5D] dark:border-sky-300/25 dark:bg-sky-950/50 dark:text-sky-200';
+              return (
+                <>
+                  <div
+                    className={`mt-1 flex min-h-[40px] items-center rounded-lg border px-3 text-sm font-bold ${toneCls}`}
+                  >
+                    {tripStatusLabel(liveStatus)}
+                  </div>
+                  <p className="mt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                    {isTripClosed(liveStatus)
+                      ? t('autoStatusHintClosed')
+                      : t('autoStatusHintPreDispatch')}
+                  </p>
+                </>
+              );
+            })()}
           </div>
         </div>
 
