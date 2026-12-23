@@ -51,7 +51,12 @@ import {
   STATUS_SEQUENCE,
   type StatusPricingConfirmation,
 } from '../utils/cargoLogic';
-import { formatMoney, SUPPORTED_NATIVE_CURRENCIES } from '../utils/currency';
+import {
+  CURRENCY_META,
+  DEFAULT_FX_TO_MMK,
+  formatMoney,
+  getCurrencyForRegion,
+} from '../utils/currency';
 import { Avatar } from './Avatar';
 
 type AdminTab = 'overview' | 'facilities' | 'trips' | 'bookings' | 'admins';
@@ -376,15 +381,18 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   };
 
   const openNewFacility = () => {
+    const defaultRegion: RegionCode = 'TH';
+    const defaultCurrency = getCurrencyForRegion(defaultRegion);
     setEditingFacility({
       id: `fac-${Date.now()}`,
       code: '',
-      region: 'TH',
+      region: defaultRegion,
       name: '',
       city: '',
       country: '',
-      currency: 'USD',
-      mmkFxRate: 4450,
+      currency: defaultCurrency,
+      mmkFxRate:
+        state.settings.customFxToMmk[defaultCurrency] || DEFAULT_FX_TO_MMK[defaultCurrency],
       facilityAddress: '',
       pickupAddress: '',
       phone: '',
@@ -1471,6 +1479,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       {editingFacility && (
         <FacilityEditorModal
           facility={editingFacility}
+          fxRates={state.settings.customFxToMmk}
           onClose={() => setEditingFacility(null)}
           onSave={async (fac) => {
             const res = await saveFacility(fac);
@@ -1478,7 +1487,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
               return { ok: false, error: res.error || 'Could not save facility.' };
             }
             setEditingFacility(null);
-            showToast(`Saved facility ${fac.name}.`);
+            showToast(`Saved facility ${fac.name} (${fac.currency}).`);
             return { ok: true };
           }}
         />
@@ -1613,15 +1622,27 @@ function PaginationBar<T>({
 
 function FacilityEditorModal({
   facility,
+  fxRates,
   onClose,
   onSave,
 }: {
   facility: Facility;
+  fxRates: Record<Exclude<CurrencyCode, 'MMK'>, number>;
   onClose: () => void;
   onSave: (fac: Facility) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState<Facility>(facility);
+  const [draft, setDraft] = useState<Facility>(() => {
+    const regionCurrency = getCurrencyForRegion(facility.region);
+    const hasMismatch = facility.currency !== regionCurrency;
+    return {
+      ...facility,
+      currency: regionCurrency,
+      mmkFxRate: hasMismatch
+        ? fxRates[regionCurrency] || DEFAULT_FX_TO_MMK[regionCurrency]
+        : facility.mmkFxRate,
+    };
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1702,12 +1723,26 @@ function FacilityEditorModal({
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('facilityRegion')}</label>
             <select
               value={draft.region}
-              onChange={(e) => setDraft({ ...draft, region: e.target.value as RegionCode })}
+              onChange={(e) => {
+                const nextRegion = e.target.value as RegionCode;
+                const nextCurrency = getCurrencyForRegion(nextRegion);
+                setDraft({
+                  ...draft,
+                  region: nextRegion,
+                  currency: nextCurrency,
+                  mmkFxRate: fxRates[nextCurrency] || DEFAULT_FX_TO_MMK[nextCurrency],
+                });
+              }}
               className={fieldCls}
             >
-              {REGION_OPTIONS.map((r) => (
-                <option key={r} value={r}>{r}</option>
-              ))}
+              {REGION_OPTIONS.map((r) => {
+                const cur = getCurrencyForRegion(r);
+                return (
+                  <option key={r} value={r}>
+                    {r} ({cur})
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>
@@ -1743,15 +1778,17 @@ function FacilityEditorModal({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('nativeCurrency')}</label>
-            <select
-              value={draft.currency}
-              onChange={(e) => setDraft({ ...draft, currency: e.target.value as Exclude<CurrencyCode, 'MMK'> })}
-              className={`${fieldCls} font-mono`}
+            <div
+              aria-readonly="true"
+              className={`${fieldCls} flex items-center justify-between bg-slate-50 font-mono text-xs font-bold text-[#0B3C5D] dark:bg-[#091A2A] dark:text-[#7DD3FC]`}
             >
-              {SUPPORTED_NATIVE_CURRENCIES.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
+              <span>
+                {draft.currency} · {CURRENCY_META[draft.currency].symbol}
+              </span>
+              <span className="font-sans text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {CURRENCY_META[draft.currency].label}
+              </span>
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('mmkFxRateLabel')}</label>
@@ -2417,7 +2454,14 @@ function TripEditorModal({
         {/* Rate card items */}
         <div className="border-t border-slate-100 pt-3 dark:border-sky-300/10">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">{t('rateCardItemsLabel')}</span>
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t('rateCardItemsLabel')}
+              {selectedFacility && (
+                <span className="ml-1.5 font-mono text-[11px] font-bold text-[#0A7EA4] dark:text-[#7DD3FC]">
+                  ({selectedFacility.currency} · {CURRENCY_META[selectedFacility.currency].symbol})
+                </span>
+              )}
+            </span>
             <button
               type="button"
               onClick={addRate}
@@ -2447,6 +2491,7 @@ function TripEditorModal({
                 <input
                   type="number"
                   step="0.5"
+                  aria-label={`Rate in ${selectedFacility?.currency || 'native currency'}`}
                   className="col-span-3 min-h-[38px] rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
                   value={rate.rate}
                   onChange={(e) => updateRate(i, { rate: parseFloat(e.target.value) || 0 })}

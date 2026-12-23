@@ -37,6 +37,7 @@ import {
   generateRandomAvatarSeed,
   getDeterministicAvatarIndex,
 } from '../utils/cargoLogic';
+import { DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
 
 const createdAtCache = new Map<string, Timestamp>();
 
@@ -94,15 +95,21 @@ function sanitizeId(id: string): string {
 
 function mapFacilityDoc(id: string, data: Record<string, unknown>): Facility {
   cacheCreatedAt(`facilities/${id}`, data.createdAt);
+  const region = (data.region as Facility['region']) || 'TH';
+  const expectedCurrency = getCurrencyForRegion(region);
+  const storedCurrency = data.currency as Facility['currency'] | undefined;
+  const currencyMismatch = storedCurrency !== expectedCurrency;
   return {
     id,
     code: String(data.code || ''),
-    region: (data.region as Facility['region']) || 'TH',
+    region,
     name: String(data.name || ''),
     city: String(data.city || ''),
     country: String(data.country || ''),
-    currency: (data.currency as Facility['currency']) || 'USD',
-    mmkFxRate: Number(data.mmkFxRate) || 1,
+    currency: expectedCurrency,
+    mmkFxRate: currencyMismatch
+      ? DEFAULT_FX_TO_MMK[expectedCurrency]
+      : Number(data.mmkFxRate) || DEFAULT_FX_TO_MMK[expectedCurrency],
     facilityAddress: String(data.facilityAddress || ''),
     pickupAddress: String(data.pickupAddress || ''),
     phone: String(data.phone || ''),
@@ -499,6 +506,7 @@ export async function upsertFacilityDoc(facility: Facility): Promise<void> {
   const exists = createdAtCache.has(path) || (await getDoc(ref)).exists();
   const createdAt = exists ? await resolveCreatedAt('facilities', id) : serverTimestamp();
 
+  const regionCurrency = getCurrencyForRegion(facility.region);
   const payload = stripUndefined({
     id,
     code: facility.code.trim().slice(0, 20),
@@ -506,8 +514,8 @@ export async function upsertFacilityDoc(facility: Facility): Promise<void> {
     name: facility.name.trim().slice(0, 120),
     city: facility.city.trim().slice(0, 80),
     country: facility.country.trim().slice(0, 80),
-    currency: facility.currency,
-    mmkFxRate: Number(facility.mmkFxRate) || 1,
+    currency: regionCurrency,
+    mmkFxRate: Number(facility.mmkFxRate) || DEFAULT_FX_TO_MMK[regionCurrency],
     facilityAddress: facility.facilityAddress.trim().slice(0, 400),
     pickupAddress: (facility.pickupAddress || '').trim().slice(0, 400),
     phone: (facility.phone || '').trim().slice(0, 60),

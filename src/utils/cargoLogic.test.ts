@@ -24,7 +24,14 @@ import {
   updateBookingStatusWithTimeline,
   validateBookingItems,
 } from './cargoLogic';
-import { convertAmount, convertToMmk, formatMoney, formatPricePair } from './currency';
+import {
+  convertAmount,
+  convertToMmk,
+  formatMoney,
+  formatPricePair,
+  getCurrencyForRegion,
+  REGION_CURRENCY_MAP,
+} from './currency';
 import { createSeedState } from '../data/seed';
 
 test('sortTripsByNearestDeparture orders strictly by departureDate ascending', () => {
@@ -402,4 +409,27 @@ test('updateBookingStatusWithTimeline applies and clears pricing confirmation cl
   assert.equal(reverted.confirmedWeightKg, undefined);
   assert.equal(reverted.confirmedAt, undefined);
   assert.equal(reverted.confirmedBy, undefined);
+});
+
+test('every region maps to a unique distinct native currency matching seed facilities', () => {
+  const regions = Object.keys(REGION_CURRENCY_MAP) as (keyof typeof REGION_CURRENCY_MAP)[];
+  assert.equal(regions.length, 7);
+  const currencies = regions.map((r) => getCurrencyForRegion(r));
+  assert.equal(new Set(currencies).size, 7);
+  assert.equal(getCurrencyForRegion('TH'), 'THB');
+  assert.equal(getCurrencyForRegion('US'), 'USD');
+  assert.equal(getCurrencyForRegion('EU'), 'EUR');
+  assert.equal(getCurrencyForRegion('JP'), 'JPY');
+  assert.equal(getCurrencyForRegion('KR'), 'KRW');
+  assert.equal(getCurrencyForRegion('SG'), 'SGD');
+  assert.equal(getCurrencyForRegion('CN'), 'CNY');
+
+  const seed = createSeedState();
+  for (const fac of seed.facilities) {
+    assert.equal(
+      fac.currency,
+      getCurrencyForRegion(fac.region),
+      `Expected ${fac.code} (${fac.region}) to use ${getCurrencyForRegion(fac.region)}, got ${fac.currency}`,
+    );
+  }
 });

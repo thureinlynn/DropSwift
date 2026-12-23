@@ -1,4 +1,4 @@
-import type { AppSettings, CurrencyCode } from '../types/domain';
+import type { AppSettings, CurrencyCode, RegionCode } from '../types/domain';
 
 export const CURRENCY_META: Record<CurrencyCode, { symbol: string; decimals: number; label: string }> = {
   USD: { symbol: '$', decimals: 2, label: 'US Dollar' },
@@ -21,6 +21,16 @@ export const SUPPORTED_NATIVE_CURRENCIES: Exclude<CurrencyCode, 'MMK'>[] = [
   'THB',
 ];
 
+export const REGION_CURRENCY_MAP: Record<RegionCode, Exclude<CurrencyCode, 'MMK'>> = {
+  US: 'USD',
+  EU: 'EUR',
+  JP: 'JPY',
+  KR: 'KRW',
+  SG: 'SGD',
+  CN: 'CNY',
+  TH: 'THB',
+};
+
 export const DEFAULT_FX_TO_MMK: Record<Exclude<CurrencyCode, 'MMK'>, number> = {
   USD: 4450,
   EUR: 4780,
@@ -30,6 +40,14 @@ export const DEFAULT_FX_TO_MMK: Record<Exclude<CurrencyCode, 'MMK'>, number> = {
   CNY: 615,
   THB: 130,
 };
+
+export function getCurrencyForRegion(region: RegionCode): Exclude<CurrencyCode, 'MMK'> {
+  return REGION_CURRENCY_MAP[region] || 'THB';
+}
+
+export function getDefaultFxForRegion(region: RegionCode): number {
+  return DEFAULT_FX_TO_MMK[getCurrencyForRegion(region)];
+}
 
 export function formatMoney(amount: number, currency: CurrencyCode): string {
   const meta = CURRENCY_META[currency];

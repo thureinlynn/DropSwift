@@ -27,7 +27,7 @@ import {
   upsertFacilityDoc,
   upsertTripDoc,
 } from '../data/firestoreService';
-import { DEFAULT_FX_TO_MMK } from '../utils/currency';
+import { DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
 import {
   auth,
   getFirebaseErrorMessage,
@@ -657,14 +657,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveFacility = useCallback(
     async (facility: Facility): Promise<AuthResult> => {
       try {
+        const regionCurrency = getCurrencyForRegion(facility.region);
         const safeFxRate =
           Number.isFinite(facility.mmkFxRate) && facility.mmkFxRate > 0
             ? facility.mmkFxRate
-            : 1;
-        await upsertFacilityDoc({ ...facility, mmkFxRate: safeFxRate });
+            : DEFAULT_FX_TO_MMK[regionCurrency];
+        await upsertFacilityDoc({
+          ...facility,
+          currency: regionCurrency,
+          mmkFxRate: safeFxRate,
+        });
         const nextFx = {
           ...settings.customFxToMmk,
-          [facility.currency]: safeFxRate,
+          [regionCurrency]: safeFxRate,
         };
         await saveGlobalFxDoc(nextFx);
         return { ok: true };
