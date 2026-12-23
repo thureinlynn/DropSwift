@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Plus, Scale, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
 import type { Facility, PackageItem, ShipmentTrip } from '../types/domain';
-import { calculateBookingTotals, calculatePackageItemLineTotal, formatShortDate } from '../utils/cargoLogic';
-import { formatMoney, formatPricePair } from '../utils/currency';
+import { calculatePackageItemLineTotal, formatShortDate } from '../utils/cargoLogic';
+import { formatMoney } from '../utils/currency';
+import { CountryFlag } from './CountryFlag';
 import { ModalPortal } from './ModalPortal';
 
 interface BookingModalProps {
@@ -22,7 +23,7 @@ interface DraftLine {
 }
 
 export function BookingModal({ trip, facility, onClose, onBooked }: BookingModalProps) {
-  const { currentUser, state, createBooking } = useApp();
+  const { currentUser, createBooking } = useApp();
   const { t } = useI18n();
 
   const [recipientName, setRecipientName] = useState(currentUser?.name || '');
@@ -37,6 +38,7 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
     },
   ]);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const computedItems = useMemo<PackageItem[]>(() => {
     if (!trip) return [];
@@ -62,10 +64,6 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
 
   if (!trip || !facility) return null;
 
-  const effectiveFx = state.settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
-  const totals = calculateBookingTotals(computedItems, facility.currency, effectiveFx);
-  const totalDisplay = formatPricePair(totals.totalAmount, facility.currency, effectiveFx, state.settings);
-
   const addLine = () => {
     setLines((prev) => [
       ...prev,
@@ -86,7 +84,7 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!recipientName.trim() || !recipientPhone.trim()) {
@@ -105,19 +103,24 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
       setError(t('errItemsRequired'));
       return;
     }
-    const created = createBooking({
-      tripId: trip.id,
-      recipientName,
-      recipientPhone,
-      deliveryNotes,
-      items: computedItems,
-    });
-    if (!created) {
-      setError(t('errSaveBooking'));
-      return;
+    setSubmitting(true);
+    try {
+      const res = await createBooking({
+        tripId: trip.id,
+        recipientName,
+        recipientPhone,
+        deliveryNotes,
+        items: computedItems,
+      });
+      if (!res.ok || !res.booking) {
+        setError(res.error || t('errSaveBooking'));
+        return;
+      }
+      onBooked(res.booking.trackingCode);
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-    onBooked(created.trackingCode);
-    onClose();
   };
 
   return (
@@ -137,7 +140,8 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-600 sm:hidden" aria-hidden="true" />
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="font-mono text-xs font-medium text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+              <p className="flex items-center gap-1.5 font-mono text-xs font-medium text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                <CountryFlag region={facility.region} className="h-3.5 w-5" />
                 {trip.tripCode} · {t('departsPrefix')} {formatShortDate(trip.departureDate)}
               </p>
               <h2 id="booking-modal-title" className="mt-0.5 text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -176,10 +180,6 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
               <div className="mt-2.5 space-y-3">
                 {lines.map((line, index) => {
                   const selectedRate = trip.rateCard.find((r) => r.id === line.rateCardItemId);
-                  const qtyNum = parseFloat(line.quantity) || 0;
-                  const lineTotal = selectedRate
-                    ? calculatePackageItemLineTotal(selectedRate, qtyNum)
-                    : 0;
                   return (
                     <div
                       key={line.key}
@@ -260,8 +260,8 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
                             ? `${t('minChargePrefix')} ${formatMoney(selectedRate.minCharge, facility.currency)}`
                             : selectedRate?.note || t('standardAirCargo')}
                         </span>
-                        <span className="font-mono font-semibold text-slate-900 tabular-nums dark:text-slate-100">
-                          {formatMoney(lineTotal, facility.currency)}
+                        <span className="font-medium text-amber-700 dark:text-amber-300">
+                          {t('confirmedAtHubLabel')}
                         </span>
                       </div>
                     </div>
@@ -328,28 +328,16 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
               </div>
             </section>
 
-            {/* Fee Breakdown */}
-            <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-sm dark:border-sky-300/15 dark:bg-[#112A42]">
-              <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                <span>{t('subtotalCurrency', { currency: facility.currency })}</span>
-                <span className="font-mono tabular-nums">{formatMoney(totals.subtotal, facility.currency)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                <span>{t('handlingDocFee')}</span>
-                <span className="font-mono tabular-nums">{formatMoney(totals.handlingFee, facility.currency)}</span>
-              </div>
-              <div className="flex items-baseline justify-between border-t border-slate-100 pt-2 dark:border-sky-300/10">
-                <span className="font-semibold text-slate-900 dark:text-slate-100">{t('estimatedTotal')}</span>
-                <div className="text-right">
-                  <div className="font-mono text-base font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
-                    {totalDisplay.primary}
-                  </div>
-                  {(state.settings.showMmkEquivalent || state.settings.displayCurrency === 'MMK') && (
-                    <div className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                      ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
-                    </div>
-                  )}
-                </div>
+            {/* Weight & Price Confirmation Notice (No due price shown at booking) */}
+            <section className="flex items-start gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/75 p-3.5 text-xs dark:border-amber-500/25 dark:bg-amber-950/30">
+              <Scale className="mt-0.5 h-4.5 w-4.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+              <div>
+                <p className="font-bold text-amber-900 dark:text-amber-200">
+                  {t('bookingNoPriceTitle')}
+                </p>
+                <p className="mt-0.5 leading-relaxed text-amber-900/85 dark:text-amber-100/85">
+                  {t('bookingNoPriceBody')}
+                </p>
               </div>
             </section>
 
@@ -366,9 +354,10 @@ export function BookingModal({ trip, facility, onClose, onBooked }: BookingModal
           <div className="shrink-0 border-t border-slate-100 bg-white px-5 py-3.5 pb-safe dark:border-sky-300/10 dark:bg-[#0D2134]">
             <button
               type="submit"
-              className="pressable min-h-[48px] w-full rounded-2xl bg-[#F26430] text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#DC501F]"
+              disabled={submitting}
+              className="pressable min-h-[48px] w-full rounded-2xl bg-[#F26430] text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#DC501F] disabled:opacity-60"
             >
-              {t('confirmBooking')} · {totalDisplay.primary}
+              {submitting ? t('pleaseWait') : t('confirmBooking')}
             </button>
           </div>
         </form>

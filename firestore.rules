@@ -1,0 +1,357 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Hardened Global Helpers
+    // ────────────────────────────────────────────────────────────────────
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'netcross.mm@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0);
+    }
+
+    function isSupportedCurrency(val) {
+      return val in ['USD', 'EUR', 'JPY', 'KRW', 'SGD', 'CNY', 'THB'];
+    }
+
+    function isRegionCode(val) {
+      return val in ['US', 'EU', 'JP', 'KR', 'SG', 'CN', 'TH'];
+    }
+
+    function isTripStatus(val) {
+      return val in ['scheduled', 'boarding', 'departed', 'arrived'];
+    }
+
+    function isPackageStatus(val) {
+      return val in ['booked', 'received', 'in_transit', 'ready_for_pickup', 'delivered'];
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Entity Validation Blueprints (called on BOTH create & update)
+    // ────────────────────────────────────────────────────────────────────
+    function isValidFacility(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'region', 'name', 'city', 'country',
+          'currency', 'mmkFxRate', 'facilityAddress', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'region', 'name', 'city', 'country',
+          'currency', 'mmkFxRate', 'facilityAddress', 'pickupAddress',
+          'phone', 'viber', 'whatsapp', 'operatingHours', 'addressFormatTips',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 20
+        && isRegionCode(data.region)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.country is string && data.country.size() >= 1 && data.country.size() <= 80
+        && isSupportedCurrency(data.currency)
+        && data.mmkFxRate is number && data.mmkFxRate > 0 && data.mmkFxRate <= 1000000
+        && data.facilityAddress is string && data.facilityAddress.size() >= 4 && data.facilityAddress.size() <= 400
+        && isOptionalString(data, 'pickupAddress', 400)
+        && isOptionalString(data, 'phone', 60)
+        && isOptionalString(data, 'viber', 60)
+        && isOptionalString(data, 'whatsapp', 60)
+        && isOptionalString(data, 'operatingHours', 120)
+        && isOptionalString(data, 'addressFormatTips', 1200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrip(data) {
+      return data.keys().hasAll([
+          'id', 'tripCode', 'facilityId', 'originCity', 'destinationCity',
+          'departureDate', 'cutoffDate', 'estimatedDurationDays',
+          'status', 'rateCard', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tripCode', 'facilityId', 'originCity', 'destinationCity',
+          'departureDate', 'cutoffDate', 'estimatedDurationDays',
+          'status', 'departedAt', 'rateCard', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.tripCode is string && data.tripCode.size() >= 4 && data.tripCode.size() <= 32
+        && data.tripCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.facilityId)
+        && data.originCity is string && data.originCity.size() >= 1 && data.originCity.size() <= 80
+        && data.destinationCity is string && data.destinationCity.size() >= 1 && data.destinationCity.size() <= 80
+        && data.departureDate is string && data.departureDate.size() >= 10 && data.departureDate.size() <= 40
+        && data.cutoffDate is string && data.cutoffDate.size() >= 10 && data.cutoffDate.size() <= 40
+        && data.estimatedDurationDays is string && data.estimatedDurationDays.size() >= 1 && data.estimatedDurationDays.size() <= 40
+        && isTripStatus(data.status)
+        && isOptionalString(data, 'departedAt', 40)
+        && data.rateCard is list && data.rateCard.size() <= 30
+        && (data.rateCard.size() == 0 || data.rateCard[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'id', 'trackingCode', 'tripId', 'facilityId', 'userId',
+          'recipientName', 'recipientPhone', 'currency', 'mmkFxRateSnapshot',
+          'items', 'subtotal', 'handlingFee', 'totalAmount', 'totalMmkSnapshot',
+          'pricingConfirmed', 'status', 'timeline', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'trackingCode', 'tripId', 'facilityId', 'userId',
+          'recipientName', 'recipientPhone', 'deliveryNotes', 'currency',
+          'mmkFxRateSnapshot', 'items', 'subtotal', 'handlingFee', 'totalAmount',
+          'totalMmkSnapshot', 'pricingConfirmed', 'confirmedWeightKg',
+          'confirmedAt', 'confirmedBy', 'status', 'timeline',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.trackingCode is string && data.trackingCode.size() >= 4 && data.trackingCode.size() <= 40
+        && data.trackingCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.tripId)
+        && isValidId(data.facilityId)
+        && isValidId(data.userId)
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 120
+        && data.recipientPhone is string && data.recipientPhone.size() >= 3 && data.recipientPhone.size() <= 40
+        && isOptionalString(data, 'deliveryNotes', 600)
+        && isSupportedCurrency(data.currency)
+        && data.mmkFxRateSnapshot is number && data.mmkFxRateSnapshot > 0
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0
+        && data.handlingFee is number && data.handlingFee >= 0
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.totalMmkSnapshot is number && data.totalMmkSnapshot >= 0
+        && data.pricingConfirmed is bool
+        && isOptionalNumber(data, 'confirmedWeightKg')
+        && isOptionalString(data, 'confirmedAt', 40)
+        && isOptionalString(data, 'confirmedBy', 120)
+        && isPackageStatus(data.status)
+        && data.timeline is list && data.timeline.size() >= 1 && data.timeline.size() <= 50 && data.timeline[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'email', 'phone', 'role', 'authProvider',
+          'avatarSeed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'phone', 'gender', 'country', 'city',
+          'role', 'authProvider', 'avatarSeed', 'avatarPresetIndex',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.phone is string && data.phone.size() <= 40
+        && (!('gender' in data) || data.gender in ['male', 'female', 'other'])
+        && isOptionalString(data, 'country', 80)
+        && isOptionalString(data, 'city', 80)
+        && data.role in ['user', 'admin']
+        && data.authProvider in ['google', 'email']
+        && data.avatarSeed is string && data.avatarSeed.size() >= 1 && data.avatarSeed.size() <= 80
+        && isOptionalNumber(data, 'avatarPresetIndex')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGlobalSettings(data) {
+      return data.keys().hasAll(['customFxToMmk', 'updatedAt'])
+        && data.keys().hasOnly(['customFxToMmk', 'updatedAt'])
+        && data.customFxToMmk is map
+        && data.updatedAt is timestamp;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Health Check Ping
+    // ────────────────────────────────────────────────────────────────────
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Public Catalog: Facilities & Shipment Trips
+    // ────────────────────────────────────────────────────────────────────
+    match /facilities/{facilityId} {
+      allow get: if isValidId(facilityId);
+      allow list: if true;
+      allow create: if isSignedIn() && isValidId(facilityId) && isValidFacility(incoming())
+        && incoming().id == facilityId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(facilityId) && isValidFacility(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidId(facilityId) && isAdmin();
+    }
+
+    match /trips/{tripId} {
+      allow get: if isValidId(tripId);
+      allow list: if true;
+      allow create: if isSignedIn() && isValidId(tripId) && isValidTrip(incoming())
+        && incoming().id == tripId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/facilities/$(incoming().facilityId))
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(tripId) && isValidTrip(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidId(tripId) && isAdmin();
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Global FX Settings
+    // ────────────────────────────────────────────────────────────────────
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'global';
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(settingId) && settingId == 'global'
+        && isValidGlobalSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Admin Role Lookup Collection (RBAC Source of Truth)
+    // ────────────────────────────────────────────────────────────────────
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (adminUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create, update: if isSignedIn() && isValidId(adminUid) && isValidAdminRecord(incoming())
+        && incoming().uid == adminUid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(adminUid))
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidId(adminUid) && adminUid != request.auth.uid && isAdmin();
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Users (PII Isolated to Owner & Admin)
+    // ────────────────────────────────────────────────────────────────────
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isVerified() && isValidId(userId) && isValidUser(incoming())
+        && incoming().id == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (userId == request.auth.uid && incoming().role == 'user')
+          || (userId == request.auth.uid && incoming().role == 'admin' && isBootstrapAdmin())
+          || isAdmin()
+        );
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming())
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().authProvider == existing().authProvider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            userId == request.auth.uid
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'gender', 'country', 'city', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(userId) && userId != request.auth.uid && isAdmin();
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Package Bookings (PII Isolated; No Client Price Confirmation)
+    // ────────────────────────────────────────────────────────────────────
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() && isValidId(bookingId)
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(bookingId) && isValidBooking(incoming())
+        && incoming().id == bookingId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'booked'
+        && incoming().pricingConfirmed == false
+        && !('confirmedWeightKg' in incoming())
+        && !('confirmedAt' in incoming())
+        && !('confirmedBy' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/trips/$(incoming().tripId))
+        && exists(/databases/$(database)/documents/facilities/$(incoming().facilityId));
+      allow update: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && existing().status == 'booked'
+            && incoming().status == 'booked'
+            && incoming().pricingConfirmed == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'recipientName', 'recipientPhone', 'deliveryNotes',
+              'items', 'subtotal', 'handlingFee', 'totalAmount',
+              'totalMmkSnapshot', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(bookingId)
+        && (isAdmin() || (existing().userId == request.auth.uid && existing().status == 'booked'));
+    }
+  }
+}

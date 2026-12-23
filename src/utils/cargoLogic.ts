@@ -31,6 +31,95 @@ export const TRIP_STATUS_LABELS: Record<ShipmentTrip['status'], string> = {
   arrived: 'Arrived',
 };
 
+export function getHubIata(
+  facility?: Pick<Facility, 'code' | 'id' | 'region'> | null,
+  tripCode?: string,
+): string {
+  if (facility?.code) {
+    const letters = facility.code.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
+    if (letters.length === 3) return letters;
+  }
+  if (tripCode) {
+    const letters = tripCode.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
+    if (letters.length === 3) return letters;
+  }
+  if (facility?.region) return facility.region.slice(0, 3).toUpperCase();
+  return 'HUB';
+}
+
+export function computeDefaultCutoffDate(departureDateIso: string): string {
+  const d = new Date(departureDateIso);
+  if (Number.isNaN(d.getTime())) {
+    const fallback = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    return fallback.toISOString();
+  }
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString();
+}
+
+export function generateUniqueTripCode(
+  facilityOrIata: Pick<Facility, 'code' | 'id' | 'region'> | string | undefined,
+  departureDateIso: string,
+  existingTrips: Pick<ShipmentTrip, 'id' | 'tripCode'>[],
+  excludeTripId?: string,
+): string {
+  const iata =
+    typeof facilityOrIata === 'string'
+      ? facilityOrIata.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'HUB'
+      : getHubIata(facilityOrIata);
+
+  const d = new Date(departureDateIso);
+  const validDate = Number.isNaN(d.getTime()) ? new Date() : d;
+  const yy = String(validDate.getUTCFullYear()).slice(-2);
+  const mm = String(validDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(validDate.getUTCDate()).padStart(2, '0');
+  const datePart = `${yy}${mm}${dd}`;
+  const prefix = `${iata}-${datePart}-`;
+
+  const used = new Set(
+    existingTrips
+      .filter((t) => !excludeTripId || t.id !== excludeTripId)
+      .map((t) => t.tripCode.trim().toUpperCase()),
+  );
+
+  let seq = 1;
+  let candidate = `${prefix}${String(seq).padStart(2, '0')}`;
+  while (used.has(candidate.toUpperCase())) {
+    seq += 1;
+    candidate = `${prefix}${String(seq).padStart(2, '0')}`;
+  }
+  return candidate;
+}
+
+export function isTripCodeUnique(
+  tripCode: string,
+  existingTrips: Pick<ShipmentTrip, 'id' | 'tripCode'>[],
+  excludeTripId?: string,
+): boolean {
+  const normalized = tripCode.trim().toUpperCase();
+  if (!normalized) return false;
+  return !existingTrips.some(
+    (t) => t.id !== excludeTripId && t.tripCode.trim().toUpperCase() === normalized,
+  );
+}
+
+export function isPricingConfirmed(
+  booking: Pick<PackageBooking, 'status' | 'pricingConfirmed'>,
+): boolean {
+  if (typeof booking.pricingConfirmed === 'boolean') {
+    return booking.pricingConfirmed;
+  }
+  return booking.status !== 'booked';
+}
+
+export function calculateTotalWeightKg(items: Pick<PackageItem, 'unit' | 'quantity'>[]): number {
+  const total = items.reduce(
+    (sum, item) => (item.unit === 'kg' ? sum + (Number(item.quantity) || 0) : sum),
+    0,
+  );
+  return Number(total.toFixed(2));
+}
+
 export function sortTripsByNearestDeparture(trips: ShipmentTrip[]): ShipmentTrip[] {
   return [...trips].sort((a, b) => {
     const timeA = new Date(a.departureDate).getTime();
@@ -136,7 +225,7 @@ export function performBulkDispatch(
       status: 'in_transit' as const,
       timestamp,
       location: `${facilityCity} → ${trip.destinationCity}`,
-      note: `Bulk dispatched on flight ${trip.tripCode} (${trip.airline}).`,
+      note: `Bulk dispatched on trip ${trip.tripCode}.`,
     };
     return {
       ...booking,
@@ -153,12 +242,24 @@ export function performBulkDispatch(
   };
 }
 
+export interface StatusPricingConfirmation {
+  items?: PackageItem[];
+  subtotal?: number;
+  handlingFee?: number;
+  totalAmount?: number;
+  totalMmkSnapshot?: number;
+  pricingConfirmed?: boolean;
+  confirmedWeightKg?: number;
+  confirmedBy?: string;
+}
+
 export function updateBookingStatusWithTimeline(
   booking: PackageBooking,
   newStatus: PackageStatus,
   location: string,
   note: string,
   timestamp: string = new Date().toISOString(),
+  pricingConfirmation?: StatusPricingConfirmation,
 ): PackageBooking {
   const nextEvent = {
     status: newStatus,
@@ -166,9 +267,39 @@ export function updateBookingStatusWithTimeline(
     location: location.trim() || 'Operations Desk',
     note: note.trim() || `Status updated to ${STATUS_LABELS[newStatus]}.`,
   };
+  const nextConfirmed =
+    pricingConfirmation?.pricingConfirmed !== undefined
+      ? pricingConfirmation.pricingConfirmed
+      : newStatus === 'booked'
+        ? false
+        : booking.pricingConfirmed;
+
   return {
     ...booking,
     status: newStatus,
+    ...(pricingConfirmation?.items ? { items: pricingConfirmation.items } : {}),
+    ...(pricingConfirmation?.subtotal !== undefined ? { subtotal: pricingConfirmation.subtotal } : {}),
+    ...(pricingConfirmation?.handlingFee !== undefined ? { handlingFee: pricingConfirmation.handlingFee } : {}),
+    ...(pricingConfirmation?.totalAmount !== undefined ? { totalAmount: pricingConfirmation.totalAmount } : {}),
+    ...(pricingConfirmation?.totalMmkSnapshot !== undefined
+      ? { totalMmkSnapshot: pricingConfirmation.totalMmkSnapshot }
+      : {}),
+    pricingConfirmed: nextConfirmed,
+    ...(pricingConfirmation?.confirmedWeightKg !== undefined
+      ? { confirmedWeightKg: pricingConfirmation.confirmedWeightKg }
+      : newStatus === 'booked'
+        ? { confirmedWeightKg: undefined }
+        : {}),
+    ...(nextConfirmed && (pricingConfirmation?.pricingConfirmed || !booking.confirmedAt)
+      ? { confirmedAt: timestamp }
+      : newStatus === 'booked'
+        ? { confirmedAt: undefined }
+        : {}),
+    ...(pricingConfirmation?.confirmedBy
+      ? { confirmedBy: pricingConfirmation.confirmedBy }
+      : newStatus === 'booked'
+        ? { confirmedBy: undefined }
+        : {}),
     updatedAt: timestamp,
     timeline: [...booking.timeline, nextEvent],
   };

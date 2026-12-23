@@ -1,11 +1,43 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { LocalAuthProvider, LocalStorageCargoRepository } from '../data/storage';
-import { createSeedState } from '../data/seed';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  updatePassword,
+  updateProfile,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  commitBulkDispatchDocs,
+  createBookingDoc,
+  deleteBookingDoc,
+  fetchOrCreateUserProfile,
+  saveGlobalFxDoc,
+  seedDefaultCatalogDocs,
+  setUserRoleDocs,
+  subscribeAllUsersForAdmin,
+  subscribePublicCatalog,
+  subscribeUserBookings,
+  updateBookingDoc,
+  updateUserProfileDoc,
+  upsertFacilityDoc,
+  upsertTripDoc,
+} from '../data/firestoreService';
+import { DEFAULT_FX_TO_MMK } from '../utils/currency';
+import {
+  auth,
+  BOOTSTRAP_ADMIN_EMAIL,
+  getFirebaseErrorMessage,
+  googleProvider,
+} from '../lib/firebase';
 import type {
   AppDataState,
   AppSettings,
-  AuthProvider,
-  CargoRepository,
   CurrencyCode,
   Facility,
   PackageBooking,
@@ -17,15 +49,19 @@ import type {
 } from '../types/domain';
 import {
   calculateBookingTotals,
+  calculateTotalWeightKg,
   canChangeAccountRole,
-  generateRandomAvatarSeed,
   generateTrackingCode,
-  getDeterministicAvatarIndex,
+  generateUniqueTripCode,
+  isTripCodeUnique,
   performBulkDispatch,
   sortTripsByNearestDeparture,
+  type StatusPricingConfirmation,
   updateBookingStatusWithTimeline,
   validateBookingItems,
 } from '../utils/cargoLogic';
+
+const UI_PREFS_KEY = 'dropswift_ui_prefs_v1';
 
 interface CreateBookingInput {
   tripId: string;
@@ -39,10 +75,20 @@ interface AuthResult {
   ok: boolean;
   error?: string;
   user?: UserAccount;
+  needsVerification?: boolean;
+}
+
+interface BookingCreateResult {
+  ok: boolean;
+  booking?: PackageBooking;
+  error?: string;
 }
 
 interface AppContextValue {
   isReady: boolean;
+  isCatalogLoaded: boolean;
+  catalogError: string | null;
+  emailVerified: boolean;
   state: AppDataState;
   sortedTrips: ShipmentTrip[];
   currentUser: UserAccount | null;
@@ -50,9 +96,9 @@ interface AppContextValue {
   // Auth actions
   signInWithEmail: (email: string, password: string) => Promise<AuthResult>;
   signUpWithEmail: (name: string, email: string, password: string, phone: string) => Promise<AuthResult>;
-  signInWithGoogleDemo: () => Promise<AuthResult>;
-  signInAsDemoAdmin: () => Promise<AuthResult>;
-  signInAsDemoUser: () => Promise<AuthResult>;
+  signInWithGoogle: () => Promise<AuthResult>;
+  resendVerificationEmail: () => Promise<AuthResult>;
+  refreshAuthVerification: () => Promise<AuthResult>;
   signOut: () => Promise<void>;
   updateCurrentProfile: (patch: {
     name?: string;
@@ -60,99 +106,277 @@ interface AppContextValue {
     gender?: UserGender;
     country?: string;
     city?: string;
-  }) => void;
+  }) => Promise<AuthResult>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<AuthResult>;
   // Settings actions
   updateSettings: (patch: Partial<AppSettings>) => void;
-  updateFxRate: (currency: Exclude<CurrencyCode, 'MMK'>, mmkRate: number) => void;
+  updateFxRate: (currency: Exclude<CurrencyCode, 'MMK'>, mmkRate: number) => Promise<void>;
   // Booking actions
-  createBooking: (input: CreateBookingInput) => PackageBooking | null;
+  createBooking: (input: CreateBookingInput) => Promise<BookingCreateResult>;
   // Admin actions
-  saveFacility: (facility: Facility) => void;
-  saveTrip: (trip: ShipmentTrip) => void;
-  updateBookingDetails: (bookingId: string, patch: {
-    recipientName: string;
-    recipientPhone: string;
-    deliveryNotes?: string;
-    items: PackageItem[];
-  }) => AuthResult;
-  deleteBooking: (bookingId: string) => AuthResult;
-  updatePackageStatus: (bookingId: string, status: PackageStatus, location: string, note: string) => void;
-  bulkDispatchTrip: (tripId: string) => { dispatchedCount: number; tripCode: string } | null;
-  createAdminAccount: (input: { name: string; email: string; password: string; phone: string }) => AuthResult;
-  updateUserRole: (targetUserId: string, nextRole: 'user' | 'admin') => AuthResult;
-  resetDemoData: () => Promise<void>;
+  saveFacility: (facility: Facility) => Promise<AuthResult>;
+  saveTrip: (trip: ShipmentTrip) => Promise<AuthResult>;
+  updateBookingDetails: (
+    bookingId: string,
+    patch: {
+      recipientName: string;
+      recipientPhone: string;
+      deliveryNotes?: string;
+      items: PackageItem[];
+      confirmedWeightKg?: number;
+    },
+  ) => Promise<AuthResult>;
+  deleteBooking: (bookingId: string) => Promise<AuthResult>;
+  updatePackageStatus: (
+    bookingId: string,
+    status: PackageStatus,
+    location: string,
+    note: string,
+    pricingConfirmation?: StatusPricingConfirmation,
+  ) => Promise<AuthResult>;
+  bulkDispatchTrip: (
+    tripId: string,
+  ) => Promise<{ dispatchedCount: number; tripCode: string } | null>;
+  updateUserRole: (targetUserId: string, nextRole: 'user' | 'admin') => Promise<AuthResult>;
+  seedInitialCatalog: () => Promise<{ ok: boolean; facilitiesCount?: number; tripsCount?: number; error?: string }>;
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  showMmkEquivalent: true,
+  displayCurrency: 'NATIVE',
+  customFxToMmk: { ...DEFAULT_FX_TO_MMK },
+  language: 'en',
+  theme: 'light',
+};
+
+function loadUiPrefs(): AppSettings {
+  try {
+    const raw = localStorage.getItem(UI_PREFS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      showMmkEquivalent:
+        typeof parsed.showMmkEquivalent === 'boolean'
+          ? parsed.showMmkEquivalent
+          : DEFAULT_SETTINGS.showMmkEquivalent,
+      displayCurrency: parsed.displayCurrency || 'NATIVE',
+      language: parsed.language === 'my' ? 'my' : 'en',
+      theme: parsed.theme === 'dark' ? 'dark' : 'light',
+      customFxToMmk: { ...DEFAULT_FX_TO_MMK },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function saveUiPrefs(settings: AppSettings) {
+  try {
+    localStorage.setItem(
+      UI_PREFS_KEY,
+      JSON.stringify({
+        showMmkEquivalent: settings.showMmkEquivalent,
+        displayCurrency: settings.displayCurrency,
+        language: settings.language,
+        theme: settings.theme,
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-export function AppProvider({
-  children,
-  repository,
-  authProvider,
-}: {
-  children: React.ReactNode;
-  repository?: CargoRepository;
-  authProvider?: AuthProvider;
-}) {
-  const repoRef = useRef<CargoRepository>(repository ?? new LocalStorageCargoRepository());
-  const authRef = useRef<AuthProvider>(authProvider ?? new LocalAuthProvider());
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [authReady, setAuthReady] = useState(false);
+  const [isCatalogLoaded, setIsCatalogLoaded] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  const [isReady, setIsReady] = useState(false);
-  const [state, setState] = useState<AppDataState>(() => createSeedState());
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
 
+  const [facilities, setFacilities] = useState<Facility[]>([]);
+  const [trips, setTrips] = useState<ShipmentTrip[]>([]);
+  const [bookings, setBookings] = useState<PackageBooking[]>([]);
+  const [allUsers, setAllUsers] = useState<UserAccount[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(() => loadUiPrefs());
+
+  const isReady = authReady;
+  const emailVerified = Boolean(firebaseUser?.emailVerified);
+  const isAdmin = currentUser?.role === 'admin';
+
+  // Apply light/dark theme to document root
   useEffect(() => {
-    let active = true;
-    async function hydrate() {
-      const [loadedState, session] = await Promise.all([
-        repoRef.current.loadState(),
-        authRef.current.getSession(),
-      ]);
-      if (!active) return;
-      setState(loadedState);
-      if (session?.userId && loadedState.users.some((u) => u.id === session.userId)) {
-        setCurrentUserId(session.userId);
-      } else {
-        setCurrentUserId(null);
-      }
-      setIsReady(true);
-    }
-    hydrate();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const isDark = state.settings.theme === 'dark';
+    const isDark = settings.theme === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', isDark ? '#071521' : '#0B3C5D');
     }
-  }, [state.settings.theme]);
+  }, [settings.theme]);
 
-  const persistState = useCallback((updater: (prev: AppDataState) => AppDataState) => {
-    setState((prev) => {
-      const next = updater(prev);
-      void repoRef.current.saveState(next);
-      return next;
+  // Subscribe to public catalog (facilities, trips, global FX rates)
+  useEffect(() => {
+    let seenFacilities = false;
+    let seenTrips = false;
+    const markLoaded = () => {
+      if (seenFacilities && seenTrips) setIsCatalogLoaded(true);
+    };
+
+    const unsub = subscribePublicCatalog({
+      onFacilities: (list) => {
+        setFacilities(list);
+        setCatalogError(null);
+        seenFacilities = true;
+        markLoaded();
+      },
+      onTrips: (list) => {
+        setTrips(list);
+        setCatalogError(null);
+        seenTrips = true;
+        markLoaded();
+      },
+      onGlobalFx: (fxPatch) => {
+        setSettings((prev) => ({
+          ...prev,
+          customFxToMmk: {
+            ...prev.customFxToMmk,
+            ...fxPatch,
+          },
+        }));
+      },
+      onError: (err) => {
+        setCatalogError(
+          getFirebaseErrorMessage(
+            err,
+            'Could not load trips from Firestore. Check that your Firestore rules are published.',
+          ),
+        );
+        setIsCatalogLoaded(true);
+      },
     });
+
+    return () => unsub();
   }, []);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    let active = true;
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+      setFirebaseUser(fbUser);
+
+      if (!fbUser) {
+        setCurrentUser(null);
+        setBookings([]);
+        setAllUsers([]);
+        setAuthReady(true);
+        return;
+      }
+
+      const provider: 'google' | 'email' = fbUser.providerData.some(
+        (p) => p.providerId === 'google.com',
+      )
+        ? 'google'
+        : 'email';
+
+      try {
+        const profile = await fetchOrCreateUserProfile({
+          uid: fbUser.uid,
+          email: fbUser.email || '',
+          displayName: fbUser.displayName,
+          phoneNumber: fbUser.phoneNumber,
+          emailVerified: fbUser.emailVerified,
+          provider,
+        });
+        if (!active) return;
+        setCurrentUser(profile);
+      } catch (err) {
+        console.error('Failed to hydrate user profile:', err);
+        if (!active) return;
+        // Fallback minimal local representation so user can sign out cleanly
+        const fallbackEmail = (fbUser.email || '').toLowerCase();
+        setCurrentUser({
+          id: fbUser.uid,
+          name: fbUser.displayName || fallbackEmail.split('@')[0] || 'Member',
+          email: fallbackEmail,
+          passwordHash: '',
+          phone: fbUser.phoneNumber || '',
+          role:
+            fbUser.emailVerified &&
+            fallbackEmail === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
+              ? 'admin'
+              : 'user',
+          authProvider: provider,
+          avatarSeed: fbUser.uid,
+          createdAt: new Date().toISOString(),
+        });
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  // Subscribe to bookings once signed in & verified
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !currentUser) {
+      setBookings([]);
+      return;
+    }
+    const unsub = subscribeUserBookings(
+      firebaseUser.uid,
+      isAdmin,
+      (list) => setBookings(list),
+      (err) => {
+        console.error('Bookings subscription failed:', getFirebaseErrorMessage(err));
+      },
+    );
+    return () => unsub();
+  }, [authReady, firebaseUser, currentUser, isAdmin]);
+
+  // Subscribe to all users when signed in as admin
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !isAdmin) {
+      setAllUsers([]);
+      return;
+    }
+    const unsub = subscribeAllUsersForAdmin(
+      (list) => setAllUsers(list),
+      (err) => {
+        console.error('Users subscription failed:', getFirebaseErrorMessage(err));
+      },
+    );
+    return () => unsub();
+  }, [authReady, firebaseUser, isAdmin]);
+
+  const usersForState = useMemo(() => {
+    if (isAdmin && allUsers.length > 0) return allUsers;
+    return currentUser ? [currentUser] : [];
+  }, [allUsers, currentUser, isAdmin]);
+
+  const state = useMemo<AppDataState>(
+    () => ({
+      facilities,
+      trips,
+      bookings,
+      users: usersForState,
+      settings,
+    }),
+    [bookings, facilities, settings, trips, usersForState],
+  );
 
   const facilitiesById = useMemo(() => {
     const map: Record<string, Facility> = {};
-    for (const f of state.facilities) map[f.id] = f;
+    for (const f of facilities) map[f.id] = f;
     return map;
-  }, [state.facilities]);
+  }, [facilities]);
 
-  const sortedTrips = useMemo(() => sortTripsByNearestDeparture(state.trips), [state.trips]);
-
-  const currentUser = useMemo(
-    () => (currentUserId ? state.users.find((u) => u.id === currentUserId) ?? null : null),
-    [currentUserId, state.users],
-  );
+  const sortedTrips = useMemo(() => sortTripsByNearestDeparture(trips), [trips]);
 
   const signInWithEmail = useCallback(
     async (email: string, password: string): Promise<AuthResult> => {
@@ -160,15 +384,28 @@ export function AppProvider({
       if (!normalized || !password) {
         return { ok: false, error: 'Enter both email and password.' };
       }
-      const user = state.users.find((u) => u.email.toLowerCase() === normalized);
-      if (!user || user.passwordHash !== password) {
-        return { ok: false, error: 'Invalid email or password.' };
+      try {
+        const cred = await signInWithEmailAndPassword(auth, normalized, password);
+        const profile = await fetchOrCreateUserProfile({
+          uid: cred.user.uid,
+          email: cred.user.email || normalized,
+          displayName: cred.user.displayName,
+          phoneNumber: cred.user.phoneNumber,
+          emailVerified: cred.user.emailVerified,
+          provider: 'email',
+        });
+        setFirebaseUser(cred.user);
+        setCurrentUser(profile);
+        return {
+          ok: true,
+          user: profile,
+          needsVerification: !cred.user.emailVerified,
+        };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Invalid email or password.') };
       }
-      await authRef.current.saveSession({ userId: user.id, signedInAt: new Date().toISOString() });
-      setCurrentUserId(user.id);
-      return { ok: true, user };
     },
-    [state.users],
+    [],
   );
 
   const signUpWithEmail = useCallback(
@@ -176,203 +413,237 @@ export function AppProvider({
       const cleanName = name.trim();
       const normalized = email.trim().toLowerCase();
       if (!cleanName || !normalized || password.length < 6) {
-        return { ok: false, error: 'Provide your name, a valid email, and a 6+ character password.' };
+        return {
+          ok: false,
+          error: 'Provide your name, a valid email, and a 6+ character password.',
+        };
       }
-      if (state.users.some((u) => u.email.toLowerCase() === normalized)) {
-        return { ok: false, error: 'An account with this email already exists.' };
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, normalized, password);
+        await updateProfile(cred.user, { displayName: cleanName });
+        try {
+          await sendEmailVerification(cred.user);
+        } catch (verifyErr) {
+          console.warn('Could not send verification email:', verifyErr);
+        }
+        const profile = await fetchOrCreateUserProfile({
+          uid: cred.user.uid,
+          email: normalized,
+          displayName: cleanName,
+          phoneNumber: phone.trim(),
+          emailVerified: cred.user.emailVerified,
+          provider: 'email',
+        });
+        setFirebaseUser(cred.user);
+        setCurrentUser({ ...profile, phone: phone.trim() });
+        return {
+          ok: true,
+          user: { ...profile, phone: phone.trim() },
+          needsVerification: !cred.user.emailVerified,
+        };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not create account.') };
       }
-      const randomSeed = generateRandomAvatarSeed(cleanName);
-      const newUser: UserAccount = {
-        id: `user-${Date.now()}`,
-        name: cleanName,
-        email: normalized,
-        passwordHash: password,
-        phone: phone.trim(),
-        gender: 'other',
-        country: 'Myanmar',
-        city: 'Yangon',
-        role: 'user',
-        authProvider: 'email',
-        avatarSeed: randomSeed,
-        avatarPresetIndex: getDeterministicAvatarIndex(randomSeed),
-        createdAt: new Date().toISOString(),
-      };
-      persistState((prev) => ({
-        ...prev,
-        users: [...prev.users, newUser],
-      }));
-      await authRef.current.saveSession({ userId: newUser.id, signedInAt: new Date().toISOString() });
-      setCurrentUserId(newUser.id);
-      return { ok: true, user: newUser };
     },
-    [persistState, state.users],
+    [],
   );
 
-  const signInWithGoogleDemo = useCallback(async (): Promise<AuthResult> => {
-    const profile = authRef.current.getGoogleDemoProfile();
-    const existing = state.users.find((u) => u.email.toLowerCase() === profile.email.toLowerCase());
-    if (existing) {
-      await authRef.current.saveSession({ userId: existing.id, signedInAt: new Date().toISOString() });
-      setCurrentUserId(existing.id);
-      return { ok: true, user: existing };
+  const signInWithGoogle = useCallback(async (): Promise<AuthResult> => {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const profile = await fetchOrCreateUserProfile({
+        uid: cred.user.uid,
+        email: cred.user.email || '',
+        displayName: cred.user.displayName,
+        phoneNumber: cred.user.phoneNumber,
+        emailVerified: cred.user.emailVerified,
+        provider: 'google',
+      });
+      setFirebaseUser(cred.user);
+      setCurrentUser(profile);
+      return { ok: true, user: profile };
+    } catch (err) {
+      return { ok: false, error: getFirebaseErrorMessage(err, 'Google sign-in failed.') };
     }
-    const randomSeed = generateRandomAvatarSeed(profile.name);
-    const newUser: UserAccount = {
-      id: `user-google-${Date.now()}`,
-      name: profile.name,
-      email: profile.email,
-      passwordHash: '',
-      phone: '+95 9 791 402 558',
-      gender: 'female',
-      country: 'Myanmar',
-      city: 'Yangon',
-      role: 'user',
-      authProvider: 'google',
-      avatarSeed: randomSeed,
-      avatarPresetIndex: getDeterministicAvatarIndex(randomSeed),
-      createdAt: new Date().toISOString(),
-    };
-    persistState((prev) => ({
-      ...prev,
-      users: [...prev.users, newUser],
-    }));
-    await authRef.current.saveSession({ userId: newUser.id, signedInAt: new Date().toISOString() });
-    setCurrentUserId(newUser.id);
-    return { ok: true, user: newUser };
-  }, [persistState, state.users]);
+  }, []);
 
-  const signInAsDemoAdmin = useCallback(async (): Promise<AuthResult> => {
-    const admin = state.users.find((u) => u.role === 'admin');
-    if (!admin) return { ok: false, error: 'No demo admin account found.' };
-    await authRef.current.saveSession({ userId: admin.id, signedInAt: new Date().toISOString() });
-    setCurrentUserId(admin.id);
-    return { ok: true, user: admin };
-  }, [state.users]);
+  const resendVerificationEmail = useCallback(async (): Promise<AuthResult> => {
+    if (!auth.currentUser) return { ok: false, error: 'Sign in first.' };
+    try {
+      await sendEmailVerification(auth.currentUser);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: getFirebaseErrorMessage(err, 'Could not send verification email.') };
+    }
+  }, []);
 
-  const signInAsDemoUser = useCallback(async (): Promise<AuthResult> => {
-    const user = state.users.find((u) => u.role === 'user');
-    if (!user) return { ok: false, error: 'No demo user account found.' };
-    await authRef.current.saveSession({ userId: user.id, signedInAt: new Date().toISOString() });
-    setCurrentUserId(user.id);
-    return { ok: true, user };
-  }, [state.users]);
+  const refreshAuthVerification = useCallback(async (): Promise<AuthResult> => {
+    if (!auth.currentUser) return { ok: false, error: 'Sign in first.' };
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const refreshed = auth.currentUser;
+      setFirebaseUser(refreshed);
+      const provider: 'google' | 'email' = refreshed.providerData.some(
+        (p) => p.providerId === 'google.com',
+      )
+        ? 'google'
+        : 'email';
+      const profile = await fetchOrCreateUserProfile({
+        uid: refreshed.uid,
+        email: refreshed.email || '',
+        displayName: refreshed.displayName,
+        phoneNumber: refreshed.phoneNumber,
+        emailVerified: refreshed.emailVerified,
+        provider,
+      });
+      setCurrentUser(profile);
+      return {
+        ok: true,
+        user: profile,
+        needsVerification: !refreshed.emailVerified,
+      };
+    } catch (err) {
+      return { ok: false, error: getFirebaseErrorMessage(err, 'Could not refresh status.') };
+    }
+  }, []);
 
   const signOut = useCallback(async () => {
-    await authRef.current.saveSession(null);
-    setCurrentUserId(null);
+    await firebaseSignOut(auth);
+    setCurrentUser(null);
+    setBookings([]);
+    setAllUsers([]);
   }, []);
 
   const updateCurrentProfile = useCallback(
-    (patch: {
+    async (patch: {
       name?: string;
       phone?: string;
       gender?: UserGender;
       country?: string;
       city?: string;
-    }) => {
-      if (!currentUserId) return;
-      persistState((prev) => ({
-        ...prev,
-        users: prev.users.map((u) => {
-          if (u.id !== currentUserId) return u;
-          return {
-            ...u,
-            name: patch.name !== undefined ? patch.name.trim() || u.name : u.name,
-            phone: patch.phone !== undefined ? patch.phone.trim() : u.phone,
-            gender: patch.gender !== undefined ? patch.gender : u.gender,
-            country: patch.country !== undefined ? patch.country.trim() : u.country,
-            city: patch.city !== undefined ? patch.city.trim() : u.city,
-          };
-        }),
-      }));
+    }): Promise<AuthResult> => {
+      if (!currentUser || !firebaseUser) {
+        return { ok: false, error: 'Please sign in first.' };
+      }
+      if (!firebaseUser.emailVerified) {
+        return { ok: false, error: 'Please verify your email address before saving changes.' };
+      }
+      try {
+        await updateUserProfileDoc(currentUser.id, patch);
+        const updated: UserAccount = {
+          ...currentUser,
+          name: patch.name !== undefined ? patch.name.trim() || currentUser.name : currentUser.name,
+          phone: patch.phone !== undefined ? patch.phone.trim() : currentUser.phone,
+          gender: patch.gender !== undefined ? patch.gender : currentUser.gender,
+          country: patch.country !== undefined ? patch.country.trim() : currentUser.country,
+          city: patch.city !== undefined ? patch.city.trim() : currentUser.city,
+        };
+        setCurrentUser(updated);
+        if (patch.name && patch.name.trim() !== firebaseUser.displayName) {
+          try {
+            await updateProfile(firebaseUser, { displayName: patch.name.trim() });
+          } catch {
+            // non-fatal
+          }
+        }
+        return { ok: true, user: updated };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update profile.') };
+      }
     },
-    [currentUserId, persistState],
+    [currentUser, firebaseUser],
   );
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string): Promise<AuthResult> => {
-      if (!currentUser) {
+      if (!currentUser || !firebaseUser || !firebaseUser.email) {
         return { ok: false, error: 'You must be signed in to change your password.' };
       }
       if (currentUser.authProvider !== 'email') {
         return { ok: false, error: 'Password changes are only available for email sign-up accounts.' };
       }
-      if (currentPassword !== currentUser.passwordHash) {
-        return { ok: false, error: 'Current password is incorrect.' };
-      }
       if (newPassword.length < 6) {
         return { ok: false, error: 'New password must be at least 6 characters.' };
       }
-      persistState((prev) => ({
-        ...prev,
-        users: prev.users.map((u) =>
-          u.id === currentUser.id ? { ...u, passwordHash: newPassword } : u,
-        ),
-      }));
-      return { ok: true, user: { ...currentUser, passwordHash: newPassword } };
+      try {
+        const credential = EmailAuthProvider.credential(firebaseUser.email, currentPassword);
+        await reauthenticateWithCredential(firebaseUser, credential);
+        await updatePassword(firebaseUser, newPassword);
+        return { ok: true, user: currentUser };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update password.') };
+      }
     },
-    [currentUser, persistState],
+    [currentUser, firebaseUser],
   );
 
-  const updateSettings = useCallback(
-    (patch: Partial<AppSettings>) => {
-      persistState((prev) => ({
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next: AppSettings = {
         ...prev,
-        settings: {
-          ...prev.settings,
-          ...patch,
-          customFxToMmk: {
-            ...prev.settings.customFxToMmk,
-            ...(patch.customFxToMmk || {}),
-          },
+        ...patch,
+        customFxToMmk: {
+          ...prev.customFxToMmk,
+          ...(patch.customFxToMmk || {}),
         },
-      }));
-    },
-    [persistState],
-  );
+      };
+      saveUiPrefs(next);
+      return next;
+    });
+  }, []);
 
   const updateFxRate = useCallback(
-    (currency: Exclude<CurrencyCode, 'MMK'>, mmkRate: number) => {
+    async (currency: Exclude<CurrencyCode, 'MMK'>, mmkRate: number) => {
       if (!Number.isFinite(mmkRate) || mmkRate <= 0) return;
-      persistState((prev) => ({
-        ...prev,
-        settings: {
-          ...prev.settings,
-          customFxToMmk: {
-            ...prev.settings.customFxToMmk,
-            [currency]: mmkRate,
-          },
-        },
-        facilities: prev.facilities.map((f) =>
-          f.currency === currency ? { ...f, mmkFxRate: mmkRate } : f,
-        ),
-      }));
+      const nextFx = {
+        ...settings.customFxToMmk,
+        [currency]: mmkRate,
+      };
+      await saveGlobalFxDoc(nextFx);
+      for (const f of facilities.filter((fac) => fac.currency === currency)) {
+        await upsertFacilityDoc({ ...f, mmkFxRate: mmkRate });
+      }
     },
-    [persistState],
+    [facilities, settings.customFxToMmk],
   );
 
   const createBooking = useCallback(
-    (input: CreateBookingInput): PackageBooking | null => {
-      if (!currentUserId) return null;
-      const trip = state.trips.find((t) => t.id === input.tripId);
-      if (!trip || trip.status === 'departed' || trip.status === 'arrived') return null;
+    async (input: CreateBookingInput): Promise<BookingCreateResult> => {
+      if (!currentUser || !firebaseUser) {
+        return { ok: false, error: 'Please sign in before booking.' };
+      }
+      if (!firebaseUser.emailVerified) {
+        return {
+          ok: false,
+          error: 'Please verify your email address (check your inbox) before creating a booking.',
+        };
+      }
+      const trip = trips.find((t) => t.id === input.tripId);
+      if (!trip || trip.status === 'departed' || trip.status === 'arrived') {
+        return { ok: false, error: 'This trip is no longer open for booking.' };
+      }
       const facility = facilitiesById[trip.facilityId];
-      if (!facility || !validateBookingItems(input.items).ok) return null;
-      if (!input.recipientName.trim() || !input.recipientPhone.trim()) return null;
+      if (!facility || !validateBookingItems(input.items).ok) {
+        return { ok: false, error: 'Please enter valid parcel items.' };
+      }
+      if (!input.recipientName.trim() || !input.recipientPhone.trim()) {
+        return { ok: false, error: 'Recipient name and phone are required.' };
+      }
 
-      const effectiveFx = state.settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
+      const effectiveFx = settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
       const totals = calculateBookingTotals(input.items, facility.currency, effectiveFx);
       const now = new Date().toISOString();
       const booking: PackageBooking = {
         id: `pkg-${Date.now()}`,
         trackingCode: generateTrackingCode(
           trip.tripCode,
-          state.bookings.length,
-          state.bookings.map((b) => b.trackingCode),
+          bookings.length,
+          bookings.map((b) => b.trackingCode),
         ),
         tripId: trip.id,
         facilityId: facility.id,
-        userId: currentUserId,
+        userId: currentUser.id,
         recipientName: input.recipientName.trim(),
         recipientPhone: input.recipientPhone.trim(),
         deliveryNotes: input.deliveryNotes?.trim() || undefined,
@@ -383,6 +654,7 @@ export function AppProvider({
         handlingFee: totals.handlingFee,
         totalAmount: totals.totalAmount,
         totalMmkSnapshot: totals.totalMmkSnapshot,
+        pricingConfirmed: false,
         status: 'booked',
         createdAt: now,
         updatedAt: now,
@@ -391,66 +663,67 @@ export function AppProvider({
             status: 'booked',
             timestamp: now,
             location: 'Online Portal',
-            note: `Booking created for trip ${trip.tripCode} (${facility.city} → ${trip.destinationCity}).`,
+            note: `Booking created for trip ${trip.tripCode} (${facility.city} → ${trip.destinationCity}). Final weight and due price will be confirmed once received at hub.`,
           },
         ],
       };
 
-      persistState((prev) => ({
-        ...prev,
-        bookings: [booking, ...prev.bookings],
-      }));
-      return booking;
+      try {
+        await createBookingDoc(booking);
+        return { ok: true, booking };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save booking.') };
+      }
     },
-    [currentUserId, facilitiesById, persistState, state.bookings, state.settings.customFxToMmk, state.trips],
+    [bookings, currentUser, facilitiesById, firebaseUser, settings.customFxToMmk, trips],
   );
 
   const saveFacility = useCallback(
-    (facility: Facility) => {
-      persistState((prev) => {
-        const exists = prev.facilities.some((f) => f.id === facility.id);
-        const nextFacilities = exists
-          ? prev.facilities.map((f) => (f.id === facility.id ? facility : f))
-          : [...prev.facilities, facility];
-        return {
-          ...prev,
-          facilities: nextFacilities,
-          settings: {
-            ...prev.settings,
-            customFxToMmk: {
-              ...prev.settings.customFxToMmk,
-              [facility.currency]: facility.mmkFxRate,
-            },
-          },
+    async (facility: Facility): Promise<AuthResult> => {
+      try {
+        await upsertFacilityDoc(facility);
+        const nextFx = {
+          ...settings.customFxToMmk,
+          [facility.currency]: facility.mmkFxRate,
         };
-      });
+        await saveGlobalFxDoc(nextFx);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save hub.') };
+      }
     },
-    [persistState],
+    [settings.customFxToMmk],
   );
 
   const saveTrip = useCallback(
-    (trip: ShipmentTrip) => {
-      persistState((prev) => {
-        const exists = prev.trips.some((t) => t.id === trip.id);
-        const nextTrips = exists
-          ? prev.trips.map((t) => (t.id === trip.id ? trip : t))
-          : [...prev.trips, trip];
-        return { ...prev, trips: nextTrips };
-      });
+    async (trip: ShipmentTrip): Promise<AuthResult> => {
+      try {
+        const facility = facilities.find((f) => f.id === trip.facilityId);
+        const normalizedCode = trip.tripCode.trim().toUpperCase();
+        const safeCode =
+          normalizedCode && isTripCodeUnique(normalizedCode, trips, trip.id)
+            ? normalizedCode
+            : generateUniqueTripCode(facility, trip.departureDate, trips, trip.id);
+        await upsertTripDoc({ ...trip, tripCode: safeCode });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save trip.') };
+      }
     },
-    [persistState],
+    [facilities, trips],
   );
 
   const updateBookingDetails = useCallback(
-    (
+    async (
       bookingId: string,
       patch: {
         recipientName: string;
         recipientPhone: string;
         deliveryNotes?: string;
         items: PackageItem[];
+        confirmedWeightKg?: number;
       },
-    ): AuthResult => {
+    ): Promise<AuthResult> => {
       if (!patch.recipientName.trim() || !patch.recipientPhone.trim()) {
         return { ok: false, error: 'Recipient name and phone number are required.' };
       }
@@ -458,167 +731,174 @@ export function AppProvider({
       if (!validation.ok) {
         return { ok: false, error: validation.error || 'Invalid booking items.' };
       }
-      const existing = state.bookings.find((b) => b.id === bookingId);
+      const existing = bookings.find((b) => b.id === bookingId);
       if (!existing) {
         return { ok: false, error: 'Booking not found.' };
       }
-      const isAdmin = currentUser?.role === 'admin';
-      if (!isAdmin && (existing.userId !== currentUserId || existing.status !== 'booked')) {
+      if (!isAdmin && (existing.userId !== currentUser?.id || existing.status !== 'booked')) {
         return { ok: false, error: 'Only bookings in Booked status can be edited.' };
       }
       const now = new Date().toISOString();
-      persistState((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) => {
-          if (b.id !== bookingId) return b;
-          const totals = calculateBookingTotals(patch.items, b.currency, b.mmkFxRateSnapshot);
-          return {
-            ...b,
-            recipientName: patch.recipientName.trim(),
-            recipientPhone: patch.recipientPhone.trim(),
-            deliveryNotes: patch.deliveryNotes?.trim() || undefined,
-            items: patch.items.map((item) => ({ ...item, itemType: item.itemType.trim() })),
-            subtotal: totals.subtotal,
-            handlingFee: totals.handlingFee,
-            totalAmount: totals.totalAmount,
-            totalMmkSnapshot: totals.totalMmkSnapshot,
-            updatedAt: now,
-          };
-        }),
-      }));
-      return { ok: true };
+      const cleanItems = patch.items.map((item) => ({ ...item, itemType: item.itemType.trim() }));
+      const totals = calculateBookingTotals(cleanItems, existing.currency, existing.mmkFxRateSnapshot);
+      const derivedKg =
+        patch.confirmedWeightKg !== undefined
+          ? patch.confirmedWeightKg
+          : calculateTotalWeightKg(cleanItems) || existing.confirmedWeightKg;
+      const shouldConfirm = isAdmin && existing.status !== 'booked';
+
+      const updated: PackageBooking = {
+        ...existing,
+        recipientName: patch.recipientName.trim(),
+        recipientPhone: patch.recipientPhone.trim(),
+        deliveryNotes: patch.deliveryNotes?.trim() || undefined,
+        items: cleanItems,
+        subtotal: totals.subtotal,
+        handlingFee: totals.handlingFee,
+        totalAmount: totals.totalAmount,
+        totalMmkSnapshot: totals.totalMmkSnapshot,
+        ...(shouldConfirm
+          ? {
+              pricingConfirmed: true,
+              confirmedWeightKg: derivedKg,
+              confirmedAt: now,
+              confirmedBy: currentUser?.name || 'Admin',
+            }
+          : {}),
+        updatedAt: now,
+      };
+
+      try {
+        await updateBookingDoc(updated, isAdmin);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update booking.') };
+      }
     },
-    [currentUser?.role, currentUserId, persistState, state.bookings],
+    [bookings, currentUser?.id, currentUser?.name, isAdmin],
   );
 
   const deleteBooking = useCallback(
-    (bookingId: string): AuthResult => {
-      const existing = state.bookings.find((b) => b.id === bookingId);
+    async (bookingId: string): Promise<AuthResult> => {
+      const existing = bookings.find((b) => b.id === bookingId);
       if (!existing) {
         return { ok: false, error: 'Booking not found.' };
       }
-      const isAdmin = currentUser?.role === 'admin';
-      if (!isAdmin && (existing.userId !== currentUserId || existing.status !== 'booked')) {
+      if (!isAdmin && (existing.userId !== currentUser?.id || existing.status !== 'booked')) {
         return { ok: false, error: 'Only bookings in Booked status can be cancelled.' };
       }
-      persistState((prev) => ({
-        ...prev,
-        bookings: prev.bookings.filter((b) => b.id !== bookingId),
-      }));
-      return { ok: true };
+      try {
+        await deleteBookingDoc(bookingId);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not delete booking.') };
+      }
     },
-    [currentUser?.role, currentUserId, persistState, state.bookings],
+    [bookings, currentUser?.id, isAdmin],
   );
 
   const updatePackageStatus = useCallback(
-    (bookingId: string, status: PackageStatus, location: string, note: string) => {
-      persistState((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId ? updateBookingStatusWithTimeline(b, status, location, note) : b,
-        ),
-      }));
+    async (
+      bookingId: string,
+      status: PackageStatus,
+      location: string,
+      note: string,
+      pricingConfirmation?: StatusPricingConfirmation,
+    ): Promise<AuthResult> => {
+      const existing = bookings.find((b) => b.id === bookingId);
+      if (!existing) return { ok: false, error: 'Booking not found.' };
+      const enrichedConfirmation: StatusPricingConfirmation | undefined = pricingConfirmation
+        ? {
+            ...pricingConfirmation,
+            confirmedBy: pricingConfirmation.confirmedBy || currentUser?.name || 'Hub Staff',
+          }
+        : undefined;
+      const updated = updateBookingStatusWithTimeline(
+        existing,
+        status,
+        location,
+        note,
+        new Date().toISOString(),
+        enrichedConfirmation,
+      );
+      try {
+        await updateBookingDoc(updated, true);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update status.') };
+      }
     },
-    [persistState],
+    [bookings, currentUser?.name],
   );
 
   const bulkDispatchTrip = useCallback(
-    (tripId: string) => {
-      const trip = state.trips.find((t) => t.id === tripId);
+    async (tripId: string) => {
+      const trip = trips.find((t) => t.id === tripId);
       if (!trip) return null;
       const facility = facilitiesById[trip.facilityId];
       const result = performBulkDispatch(
         trip,
-        state.bookings,
+        bookings,
         facility?.city || trip.originCity,
       );
-      persistState((prev) => ({
-        ...prev,
-        trips: prev.trips.map((t) => (t.id === tripId ? result.updatedTrip : t)),
-        bookings: result.updatedBookings,
-      }));
+      const changedBookings = result.updatedBookings.filter((updated) => {
+        const prev = bookings.find((b) => b.id === updated.id);
+        return prev && prev.status !== updated.status;
+      });
+      await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
       return { dispatchedCount: result.dispatchedCount, tripCode: trip.tripCode };
     },
-    [facilitiesById, persistState, state.bookings, state.trips],
-  );
-
-  const createAdminAccount = useCallback(
-    (input: { name: string; email: string; password: string; phone: string }): AuthResult => {
-      const cleanName = input.name.trim();
-      const normalized = input.email.trim().toLowerCase();
-      if (!cleanName || !normalized || input.password.length < 6) {
-        return { ok: false, error: 'Name, email, and a 6+ character password are required.' };
-      }
-      if (state.users.some((u) => u.email.toLowerCase() === normalized)) {
-        return { ok: false, error: 'An account with this email already exists.' };
-      }
-      const randomSeed = generateRandomAvatarSeed(cleanName);
-      const admin: UserAccount = {
-        id: `admin-${Date.now()}`,
-        name: cleanName,
-        email: normalized,
-        passwordHash: input.password,
-        phone: input.phone.trim(),
-        gender: 'other',
-        country: 'Myanmar',
-        city: 'Yangon',
-        role: 'admin',
-        authProvider: 'email',
-        avatarSeed: randomSeed,
-        avatarPresetIndex: getDeterministicAvatarIndex(randomSeed),
-        createdAt: new Date().toISOString(),
-      };
-      persistState((prev) => ({
-        ...prev,
-        users: [...prev.users, admin],
-      }));
-      return { ok: true, user: admin };
-    },
-    [persistState, state.users],
+    [bookings, facilitiesById, trips],
   );
 
   const updateUserRole = useCallback(
-    (targetUserId: string, nextRole: 'user' | 'admin'): AuthResult => {
-      if (!currentUser || currentUser.role !== 'admin') {
+    async (targetUserId: string, nextRole: 'user' | 'admin'): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
         return { ok: false, error: 'Only administrators can change account roles.' };
       }
-      const check = canChangeAccountRole(state.users, currentUser.id, targetUserId, nextRole);
+      const check = canChangeAccountRole(usersForState, currentUser.id, targetUserId, nextRole);
       if (!check.ok) {
         return { ok: false, error: check.error };
       }
-      let updated: UserAccount | undefined;
-      persistState((prev) => ({
-        ...prev,
-        users: prev.users.map((u) => {
-          if (u.id !== targetUserId) return u;
-          updated = { ...u, role: nextRole };
-          return updated;
-        }),
-      }));
-      return { ok: true, user: updated };
+      const target = usersForState.find((u) => u.id === targetUserId);
+      if (!target) {
+        return { ok: false, error: 'Account not found.' };
+      }
+      try {
+        await setUserRoleDocs(target, nextRole);
+        return { ok: true, user: { ...target, role: nextRole } };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update role.') };
+      }
     },
-    [currentUser, persistState, state.users],
+    [currentUser, isAdmin, usersForState],
   );
 
-  const resetDemoData = useCallback(async () => {
-    const reset = await repoRef.current.resetState();
-    setState(reset);
-    await authRef.current.saveSession(null);
-    setCurrentUserId(null);
-  }, []);
+  const seedInitialCatalog = useCallback(async () => {
+    if (!isAdmin) return { ok: false, error: 'Only administrators can seed initial catalog data.' };
+    try {
+      const result = await seedDefaultCatalogDocs();
+      return { ok: true, ...result };
+    } catch (err) {
+      return { ok: false, error: getFirebaseErrorMessage(err, 'Could not load default catalog.') };
+    }
+  }, [isAdmin]);
 
   const value = useMemo<AppContextValue>(
     () => ({
       isReady,
+      isCatalogLoaded,
+      catalogError,
+      emailVerified,
       state,
       sortedTrips,
       currentUser,
       facilitiesById,
       signInWithEmail,
       signUpWithEmail,
-      signInWithGoogleDemo,
-      signInAsDemoAdmin,
-      signInAsDemoUser,
+      signInWithGoogle,
+      resendVerificationEmail,
+      refreshAuthVerification,
       signOut,
       updateCurrentProfile,
       changePassword,
@@ -631,21 +911,23 @@ export function AppProvider({
       deleteBooking,
       updatePackageStatus,
       bulkDispatchTrip,
-      createAdminAccount,
       updateUserRole,
-      resetDemoData,
+      seedInitialCatalog,
     }),
     [
       isReady,
+      isCatalogLoaded,
+      catalogError,
+      emailVerified,
       state,
       sortedTrips,
       currentUser,
       facilitiesById,
       signInWithEmail,
       signUpWithEmail,
-      signInWithGoogleDemo,
-      signInAsDemoAdmin,
-      signInAsDemoUser,
+      signInWithGoogle,
+      resendVerificationEmail,
+      refreshAuthVerification,
       signOut,
       updateCurrentProfile,
       changePassword,
@@ -658,9 +940,8 @@ export function AppProvider({
       deleteBooking,
       updatePackageStatus,
       bulkDispatchTrip,
-      createAdminAccount,
       updateUserRole,
-      resetDemoData,
+      seedInitialCatalog,
     ],
   );
 

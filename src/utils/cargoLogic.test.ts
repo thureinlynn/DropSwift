@@ -3,14 +3,20 @@ import assert from 'node:assert/strict';
 import {
   calculateBookingTotals,
   calculatePackageItemLineTotal,
+  calculateTotalWeightKg,
   canChangeAccountRole,
   canUserManageBooking,
+  computeDefaultCutoffDate,
   filterActiveUpcomingTrips,
   generateRandomAvatarSeed,
   generateTrackingCode,
+  generateUniqueTripCode,
   getDeterministicAvatarIndex,
   getDiceBearAvatarUrl,
+  getHubIata,
   groupBookingsByTrip,
+  isPricingConfirmed,
+  isTripCodeUnique,
   paginateItems,
   performBulkDispatch,
   sortTripsByNearestDeparture,
@@ -293,3 +299,107 @@ test('groupBookingsByTrip groups bookings by ordered trip and preserves orphaned
   assert.equal(lastGroup.bookings.length, 1);
 });
 
+test('getHubIata derives 3-letter IATA from facility code, tripCode, or region', () => {
+  assert.equal(getHubIata({ code: 'BKK-01', id: 'f1', region: 'TH' }), 'BKK');
+  assert.equal(getHubIata(null, 'SIN-261224-01'), 'SIN');
+  assert.equal(getHubIata({ code: 'X', id: 'f2', region: 'JP' }), 'JP');
+  assert.equal(getHubIata(undefined, undefined), 'HUB');
+});
+
+test('computeDefaultCutoffDate subtracts 1 UTC day and handles invalid dates', () => {
+  assert.equal(computeDefaultCutoffDate('2026-12-25T10:30:00Z'), '2026-12-24T10:30:00.000Z');
+  const fallback = computeDefaultCutoffDate('not-a-date');
+  assert.ok(!Number.isNaN(new Date(fallback).getTime()));
+});
+
+test('generateUniqueTripCode formats HUB-YYMMDD-NN and increments on collisions', () => {
+  const existing = [
+    { id: 't1', tripCode: 'BKK-261223-01' },
+    { id: 't2', tripCode: 'bkk-261223-02' },
+  ];
+  const next = generateUniqueTripCode(
+    { code: 'BKK-01', id: 'fac-bkk', region: 'TH' },
+    '2026-12-23T08:00:00Z',
+    existing,
+  );
+  assert.equal(next, 'BKK-261223-03');
+
+  // Excluding colliding trip allows reusing its slot
+  const reused = generateUniqueTripCode('BKK', '2026-12-23T08:00:00Z', existing, 't1');
+  assert.equal(reused, 'BKK-261223-01');
+
+  assert.equal(isTripCodeUnique('BKK-261223-01', existing), false);
+  assert.equal(isTripCodeUnique('BKK-261223-01', existing, 't1'), true);
+  assert.equal(isTripCodeUnique('BKK-261223-03', existing), true);
+  assert.equal(isTripCodeUnique('   ', existing), false);
+});
+
+test('isPricingConfirmed respects explicit flag with status fallback', () => {
+  assert.equal(isPricingConfirmed({ status: 'booked', pricingConfirmed: false }), false);
+  assert.equal(isPricingConfirmed({ status: 'booked', pricingConfirmed: true }), true);
+  assert.equal(isPricingConfirmed({ status: 'received', pricingConfirmed: false }), false);
+  assert.equal(isPricingConfirmed({ status: 'received', pricingConfirmed: true }), true);
+  assert.equal(
+    isPricingConfirmed({ status: 'booked', pricingConfirmed: undefined as unknown as boolean }),
+    false,
+  );
+  assert.equal(
+    isPricingConfirmed({ status: 'delivered', pricingConfirmed: undefined as unknown as boolean }),
+    true,
+  );
+});
+
+test('calculateTotalWeightKg sums only kg units rounded to 2 decimals', () => {
+  assert.equal(
+    calculateTotalWeightKg([
+      { unit: 'kg', quantity: 1.25 },
+      { unit: 'piece', quantity: 5 },
+      { unit: 'kg', quantity: 2.346 },
+    ]),
+    3.6,
+  );
+  assert.equal(calculateTotalWeightKg([{ unit: 'box', quantity: 2 }]), 0);
+});
+
+test('updateBookingStatusWithTimeline applies and clears pricing confirmation cleanly', () => {
+  const seed = createSeedState();
+  const booked = seed.bookings.find((b) => b.status === 'booked')!;
+  assert.equal(booked.pricingConfirmed, false);
+
+  const ts = '2026-12-23T09:00:00Z';
+  const confirmed = updateBookingStatusWithTimeline(
+    booked,
+    'received',
+    'Bangkok Hub',
+    'Weighed in person',
+    ts,
+    {
+      pricingConfirmed: true,
+      confirmedWeightKg: 3.5,
+      confirmedBy: 'Khin Myat',
+      subtotal: 1200,
+      handlingFee: 100,
+      totalAmount: 1300,
+      totalMmkSnapshot: 162500,
+    },
+  );
+  assert.equal(confirmed.status, 'received');
+  assert.equal(confirmed.pricingConfirmed, true);
+  assert.equal(confirmed.confirmedWeightKg, 3.5);
+  assert.equal(confirmed.confirmedBy, 'Khin Myat');
+  assert.equal(confirmed.confirmedAt, ts);
+  assert.equal(confirmed.totalAmount, 1300);
+
+  const reverted = updateBookingStatusWithTimeline(
+    confirmed,
+    'booked',
+    'Bangkok Hub',
+    'Re-opened for edit',
+    '2026-12-23T09:30:00Z',
+  );
+  assert.equal(reverted.status, 'booked');
+  assert.equal(reverted.pricingConfirmed, false);
+  assert.equal(reverted.confirmedWeightKg, undefined);
+  assert.equal(reverted.confirmedAt, undefined);
+  assert.equal(reverted.confirmedBy, undefined);
+});

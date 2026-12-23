@@ -1,0 +1,150 @@
+{
+  "entities": {
+    "Facility": {
+      "title": "Facility",
+      "description": "Origin air cargo hub with drop-off/pickup addresses, format tips, contact details, and FX rate.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "region": { "type": "string", "enum": ["US", "EU", "JP", "KR", "SG", "CN", "TH"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB"] },
+        "mmkFxRate": { "type": "number" },
+        "facilityAddress": { "type": "string", "minLength": 4, "maxLength": 400 },
+        "pickupAddress": { "type": "string", "maxLength": 400 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "viber": { "type": "string", "maxLength": 60 },
+        "whatsapp": { "type": "string", "maxLength": 60 },
+        "operatingHours": { "type": "string", "maxLength": 120 },
+        "addressFormatTips": { "type": "string", "maxLength": 1200 },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "code", "region", "name", "city", "country", "currency", "mmkFxRate", "facilityAddress", "createdAt", "updatedAt"]
+    },
+    "ShipmentTrip": {
+      "title": "ShipmentTrip",
+      "description": "Scheduled air cargo trip with unique HUB-YYMMDD-NN code and item-type rate card.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tripCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "facilityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originCity": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "destinationCity": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "departureDate": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "cutoffDate": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "estimatedDurationDays": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["scheduled", "boarding", "departed", "arrived"] },
+        "departedAt": { "type": "string", "maxLength": 40 },
+        "rateCard": { "type": "array", "description": "Bounded array of up to 30 RateCardItem maps." },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "tripCode", "facilityId", "originCity", "destinationCity", "departureDate", "cutoffDate", "estimatedDurationDays", "status", "rateCard", "createdAt", "updatedAt"]
+    },
+    "PackageBooking": {
+      "title": "PackageBooking",
+      "description": "Customer parcel booking with PII recipient info, hub weigh-in confirmation state, and timeline.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "tripId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "facilityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientPhone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "deliveryNotes": { "type": "string", "maxLength": 600 },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB"] },
+        "mmkFxRateSnapshot": { "type": "number" },
+        "items": { "type": "array", "description": "Bounded array of 1..50 PackageItem maps." },
+        "subtotal": { "type": "number" },
+        "handlingFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "totalMmkSnapshot": { "type": "number" },
+        "pricingConfirmed": { "type": "boolean" },
+        "confirmedWeightKg": { "type": "number" },
+        "confirmedAt": { "type": "string", "maxLength": 40 },
+        "confirmedBy": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["booked", "received", "in_transit", "ready_for_pickup", "delivered"] },
+        "timeline": { "type": "array", "description": "Bounded array of 1..50 TrackingEvent maps." },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "trackingCode", "tripId", "facilityId", "userId", "recipientName", "recipientPhone", "currency", "mmkFxRateSnapshot", "items", "subtotal", "handlingFee", "totalAmount", "totalMmkSnapshot", "pricingConfirmed", "status", "timeline", "createdAt", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account profile containing PII (email, phone, location) restricted to owner and admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "gender": { "type": "string", "enum": ["male", "female", "other"] },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "authProvider": { "type": "string", "enum": ["google", "email"] },
+        "avatarSeed": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarPresetIndex": { "type": "number" },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "name", "email", "phone", "role", "authProvider", "avatarSeed", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted RBAC lookup document granting administrator privileges to a specific Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "GlobalSettings": {
+      "title": "GlobalSettings",
+      "description": "Shared operational FX rates for MMK equivalents across origin hubs.",
+      "type": "object",
+      "properties": {
+        "customFxToMmk": { "type": "object" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["customFxToMmk", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/facilities/{facilityId}": {
+      "schema": { "$ref": "#/entities/Facility" },
+      "description": "Public origin hub catalog with drop-off addresses, format tips, and contact numbers."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/ShipmentTrip" },
+      "description": "Public upcoming and past air cargo trip schedules with item-type rate cards."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/PackageBooking" },
+      "description": "Customer parcel bookings (PII restricted to owner or admin). Hub confirms pricing on receipt."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User profile documents containing PII (read restricted to owner or admin; list admin only)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server-verified admin role lookup docs; readable by self/admin, writable by admin only."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/GlobalSettings" },
+      "description": "Global FX settings document (`global`). Public read, admin write."
+    }
+  }
+}

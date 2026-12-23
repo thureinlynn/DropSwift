@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Clock,
+  Info,
   MapPin,
   Plane,
   PlaneTakeoff,
@@ -9,11 +10,14 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
+import { CopyButton } from './CopyButton';
+import { CountryFlag } from './CountryFlag';
 import { ModalPortal } from './ModalPortal';
 import type { Facility, RegionCode, ShipmentTrip } from '../types/domain';
 import {
   filterActiveUpcomingTrips,
   formatShortDate,
+  getHubIata,
 } from '../utils/cargoLogic';
 import { formatPricePair } from '../utils/currency';
 
@@ -28,28 +32,12 @@ const REGION_FILTERS: { code: 'ALL' | RegionCode; iata: string }[] = [
   { code: 'EU', iata: 'FRA' },
 ];
 
-const FACILITY_IATA: Record<string, string> = {
-  'fac-th': 'BKK',
-  'fac-sg': 'SIN',
-  'fac-cn': 'CAN',
-  'fac-jp': 'TYO',
-  'fac-kr': 'ICN',
-  'fac-us': 'LAX',
-  'fac-eu': 'FRA',
-};
-
-function getOriginIata(facility?: Facility, tripCode?: string): string {
-  if (facility && FACILITY_IATA[facility.id]) return FACILITY_IATA[facility.id];
-  if (tripCode && tripCode.length >= 3) return tripCode.slice(0, 3).toUpperCase();
-  return 'HUB';
-}
-
 interface HomeViewProps {
   onBookRequest: (trip: ShipmentTrip, facility: Facility) => void;
 }
 
 export function HomeView({ onBookRequest }: HomeViewProps) {
-  const { sortedTrips, facilitiesById, state } = useApp();
+  const { sortedTrips, facilitiesById, state, isCatalogLoaded, catalogError } = useApp();
   const { t, regionLabel, tripStatusLabel, daysUntilLabel } = useI18n();
   const [selectedRegion, setSelectedRegion] = useState<'ALL' | RegionCode>('ALL');
   const [activeTrip, setActiveTrip] = useState<ShipmentTrip | null>(null);
@@ -97,8 +85,11 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                   <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7DD3FC]">
                     {t('nextExpressFlight')}
                   </p>
-                  <p className="truncate font-mono text-xs font-medium text-white/90 tabular-nums">
-                    {nextDepartureTrip.tripCode} · {nextFacility.country}
+                  <p className="mt-0.5 flex items-center gap-1.5 truncate font-mono text-xs font-medium text-white/90 tabular-nums">
+                    <CountryFlag region={nextFacility.region} className="h-3.5 w-5" />
+                    <span className="truncate">
+                      {nextDepartureTrip.tripCode} · {nextFacility.country}
+                    </span>
                   </p>
                 </div>
                 <div className="shrink-0 whitespace-nowrap text-right">
@@ -117,7 +108,7 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
               <div className="relative mt-5 grid grid-cols-[auto_1fr_auto] items-end gap-3">
                 <div>
                   <p className="font-display text-3xl font-extrabold leading-none tracking-tight tabular-nums">
-                    {getOriginIata(nextFacility, nextDepartureTrip.tripCode)}
+                    {getHubIata(nextFacility, nextDepartureTrip.tripCode)}
                   </p>
                   <p className="mt-1 text-[11px] text-sky-100">{nextDepartureTrip.originCity}</p>
                 </div>
@@ -176,24 +167,45 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
 
             {/* Desktop Featured Hub Address Card */}
             <aside className="hidden rounded-[22px] border border-[#0B3C5D]/10 bg-white p-4 shadow-[0_4px_16px_rgba(11,60,93,0.04)] dark:border-sky-300/12 dark:bg-[#0D2134] lg:block">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0A7EA4] dark:text-sky-300">
-                {t('featuredHubDesk')}
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#0A7EA4] dark:text-sky-300">
+                  {t('featuredHubDesk')}
+                </p>
+                <CountryFlag region={nextFacility.region} className="h-3.5 w-5" />
+              </div>
               <h2 className="mt-1 font-display text-base font-extrabold text-[#0B3C5D] dark:text-slate-100">
                 {nextFacility.name}
               </h2>
-              <div className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                <div>
-                  <span className="font-semibold text-[#0B3C5D] dark:text-slate-100">
-                    {t('dropOffLabel')}{' '}
-                  </span>
-                  {nextFacility.facilityAddress}
+              <div className="mt-3 space-y-2.5 text-xs">
+                <div className="rounded-xl border border-[#0B3C5D]/12 bg-[#FAFDFE] p-2.5 dark:border-sky-300/15 dark:bg-[#091A2A]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {t('dropOffLabel')}
+                    </span>
+                    <CopyButton
+                      text={nextFacility.facilityAddress}
+                      ariaLabel={`${t('copyBtn')} ${t('facilityDropOffAddr')}`}
+                      className="min-h-[26px] px-2 text-[11px]"
+                    />
+                  </div>
+                  <p className="mt-1 select-all font-bold leading-snug text-[#0B3C5D] dark:text-white">
+                    {nextFacility.facilityAddress}
+                  </p>
                 </div>
-                <div>
-                  <span className="font-semibold text-[#0B3C5D] dark:text-slate-100">
-                    {t('yangonPickupLabel')}{' '}
-                  </span>
-                  {nextFacility.pickupAddress}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-700/80 dark:bg-[#091A2A]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {t('localPickupAddr')}
+                    </span>
+                    <CopyButton
+                      text={nextFacility.pickupAddress}
+                      ariaLabel={`${t('copyBtn')} ${t('localPickupAddr')}`}
+                      className="min-h-[26px] px-2 text-[11px]"
+                    />
+                  </div>
+                  <p className="mt-1 select-all font-bold leading-snug text-slate-800 dark:text-slate-100">
+                    {nextFacility.pickupAddress}
+                  </p>
                 </div>
                 <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
                   {nextFacility.phone} · {nextFacility.operatingHours}
@@ -204,7 +216,13 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
         )}
 
         {/* Right Main Column: Terminal Filter + Boarding Pass Grid */}
-        <div className="space-y-4 lg:col-span-8">
+        <div
+          className={
+            nextDepartureTrip && nextFacility
+              ? 'space-y-4 lg:col-span-8'
+              : 'space-y-4 lg:col-span-12'
+          }
+        >
           {/* Airport-Code Terminal Hub Filter Strip */}
           <div className="relative">
             <div
@@ -227,7 +245,8 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                         : 'border border-[#0B3C5D]/10 bg-white text-[#0B3C5D] hover:border-[#0A7EA4]/40 hover:bg-[#E9F5FA] dark:border-sky-300/15 dark:bg-[#0D2134] dark:text-slate-100 dark:hover:bg-[#122C44]'
                     }`}
                   >
-                    <span className="font-display text-xs font-extrabold leading-none tracking-wide">
+                    <span className="flex items-center gap-1.5 font-display text-xs font-extrabold leading-none tracking-wide">
+                      <CountryFlag region={region.code} className="h-3 w-4" />
                       {region.iata}
                     </span>
                     <span
@@ -259,7 +278,23 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
 
           {/* Perforated Boarding-Pass Trip Cards */}
           <section aria-label={t('airCargoDepartures')}>
-            {visibleTrips.length === 0 ? (
+            {!isCatalogLoaded ? (
+              <div className="rounded-3xl border border-[#0B3C5D]/10 bg-white p-10 text-center dark:border-sky-300/12 dark:bg-[#0D2134]">
+                <div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-[#0A7EA4] border-t-transparent" />
+                <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {t('loadingApp')}
+                </p>
+              </div>
+            ) : catalogError ? (
+              <div className="rounded-3xl border border-amber-200 bg-amber-50 p-6 text-center dark:border-amber-600/35 dark:bg-amber-950/35">
+                <p className="font-display text-sm font-bold text-amber-900 dark:text-amber-200">
+                  Unable to load departures from Firebase
+                </p>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                  {catalogError}
+                </p>
+              </div>
+            ) : visibleTrips.length === 0 ? (
               <div className="rounded-3xl border border-[#0B3C5D]/10 bg-white p-8 text-center dark:border-sky-300/12 dark:bg-[#0D2134]">
                 <PlaneTakeoff className="mx-auto h-7 w-7 text-slate-300 dark:text-slate-600" aria-hidden="true" />
                 <p className="mt-2 font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
@@ -282,7 +317,7 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                   const isUrgent = trip.status === 'boarding';
                   const daysLabel = isDeparted ? t('tripDeparted') : daysUntilLabel(trip.departureDate);
                   const isSoon = isUrgent || daysLabel === t('dayTomorrow') || daysLabel === t('dayToday');
-                  const originIata = getOriginIata(facility, trip.tripCode);
+                  const originIata = getHubIata(facility, trip.tripCode);
 
                   return (
                     <article
@@ -293,13 +328,14 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                       {/* Upper Ticket Stub */}
                       <div className="px-4 pt-4 pb-3.5">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="font-mono font-semibold text-[#0A7EA4] tabular-nums dark:text-sky-300">
-                            {trip.tripCode}
-                            <span className="mx-1.5 text-slate-300 dark:text-slate-600">/</span>
-                            <span className="text-slate-500 dark:text-slate-400">{facility.country}</span>
+                          <span className="flex min-w-0 items-center gap-1.5 font-mono font-semibold text-[#0A7EA4] tabular-nums dark:text-sky-300">
+                            <CountryFlag region={facility.region} className="h-3.5 w-5" />
+                            <span className="truncate">{trip.tripCode}</span>
+                            <span className="text-slate-300 dark:text-slate-600">/</span>
+                            <span className="truncate text-slate-500 dark:text-slate-400">{facility.country}</span>
                           </span>
                           <span
-                            className={`font-bold ${
+                            className={`shrink-0 font-bold ${
                               isUrgent
                                 ? 'text-[#F26430] dark:text-[#FF8C3B]'
                                 : isDeparted
@@ -437,11 +473,12 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/30 sm:hidden" aria-hidden="true" />
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="font-mono text-xs font-medium text-[#7DD3FC] tabular-nums">
+                  <p className="flex items-center gap-1.5 font-mono text-xs font-medium text-[#7DD3FC] tabular-nums">
+                    <CountryFlag region={activeFacility.region} className="h-3.5 w-5" />
                     {activeTrip.tripCode} · {activeFacility.code} · {activeFacility.currency}
                   </p>
                   <h2 id="trip-detail-title" className="mt-0.5 font-display text-xl font-extrabold">
-                    {getOriginIata(activeFacility, activeTrip.tripCode)} → RGN{' '}
+                    {getHubIata(activeFacility, activeTrip.tripCode)} → RGN{' '}
                     <span className="text-sm font-medium text-sky-100">
                       ({activeTrip.originCity})
                     </span>
@@ -524,35 +561,76 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                 </div>
               </section>
 
-              {/* Facility & Pickup Addresses */}
+              {/* Facility & Pickup Addresses — Bold & Copyable */}
               <section className="space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <h3 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
-                  {activeFacility.name}
-                </h3>
-                <div className="space-y-2.5 text-sm">
-                  <div>
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      {t('facilityDropOffAddr')}
-                    </p>
-                    <p className="mt-0.5 text-slate-800 dark:text-slate-200">{activeFacility.facilityAddress}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      {t('localPickupAddr')}
-                    </p>
-                    <p className="mt-0.5 text-slate-800 dark:text-slate-200">{activeFacility.pickupAddress}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      {t('hoursLabel')}
-                    </p>
-                    <p className="mt-0.5 text-slate-700 dark:text-slate-300">{activeFacility.operatingHours}</p>
-                  </div>
+                <div className="flex items-center gap-2">
+                  <CountryFlag region={activeFacility.region} className="h-4 w-6" />
+                  <h3 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
+                    {activeFacility.name}
+                  </h3>
                 </div>
 
-                <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                  {activeFacility.phone} · Viber {activeFacility.viber} · WhatsApp {activeFacility.whatsapp}
-                </p>
+                {/* Hub Drop-off Address (Bold + Copy) */}
+                <div className="rounded-2xl border border-[#0B3C5D]/15 bg-[#FAFDFE] p-3.5 dark:border-sky-300/20 dark:bg-[#091A2A]">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#0A7EA4] dark:text-sky-300">
+                      {t('facilityDropOffAddr')}
+                    </p>
+                    <CopyButton
+                      text={activeFacility.facilityAddress}
+                      ariaLabel={`${t('copyBtn')} ${t('facilityDropOffAddr')}`}
+                    />
+                  </div>
+                  <p className="mt-1.5 select-all text-sm font-extrabold leading-relaxed text-[#0B3C5D] dark:text-white">
+                    {activeFacility.facilityAddress}
+                  </p>
+                </div>
+
+                {/* Custom Address Format Tips */}
+                {activeFacility.addressFormatTips && activeFacility.addressFormatTips.trim() && (
+                  <div className="rounded-2xl border border-amber-200/80 bg-amber-50/75 p-3.5 dark:border-amber-500/25 dark:bg-amber-950/30">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                        <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {t('addressFormatTipsTitle')}
+                      </p>
+                      <CopyButton
+                        text={activeFacility.addressFormatTips}
+                        label={t('copyFormatBtn')}
+                        ariaLabel={t('copyFormatBtn')}
+                      />
+                    </div>
+                    <p className="mt-2 whitespace-pre-line font-sans text-xs font-medium leading-relaxed text-amber-950/90 dark:text-amber-100/90">
+                      {activeFacility.addressFormatTips}
+                    </p>
+                  </div>
+                )}
+
+                {/* Local Pickup Address (Bold + Copy) */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-700/80 dark:bg-[#091A2A]">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      {t('localPickupAddr')}
+                    </p>
+                    <CopyButton
+                      text={activeFacility.pickupAddress}
+                      ariaLabel={`${t('copyBtn')} ${t('localPickupAddr')}`}
+                    />
+                  </div>
+                  <p className="mt-1.5 select-all text-sm font-extrabold leading-relaxed text-slate-900 dark:text-slate-100">
+                    {activeFacility.pickupAddress}
+                  </p>
+                </div>
+
+                <div className="space-y-1 text-xs">
+                  <p className="font-medium text-slate-700 dark:text-slate-300">
+                    <span className="text-slate-500 dark:text-slate-400">{t('hoursLabel')}: </span>
+                    {activeFacility.operatingHours}
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                    {activeFacility.phone} · Viber {activeFacility.viber} · WhatsApp {activeFacility.whatsapp}
+                  </p>
+                </div>
               </section>
             </div>
 

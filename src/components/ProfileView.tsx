@@ -12,7 +12,7 @@ import { useApp } from '../context/AppContext';
 import { getCitiesForCountry, LOCATION_COUNTRIES } from '../data/locations';
 import { useI18n } from '../i18n/translations';
 import type { PackageBooking, UserGender } from '../types/domain';
-import { formatDateTime, formatShortDate } from '../utils/cargoLogic';
+import { formatDateTime, formatShortDate, isPricingConfirmed } from '../utils/cargoLogic';
 import { formatMoney } from '../utils/currency';
 import { Avatar } from './Avatar';
 import { ModalPortal } from './ModalPortal';
@@ -28,9 +28,12 @@ export function ProfileView({
 }: ProfileViewProps) {
   const {
     currentUser,
+    emailVerified,
     state,
     facilitiesById,
     updateCurrentProfile,
+    resendVerificationEmail,
+    refreshAuthVerification,
     changePassword,
     signOut,
   } = useApp();
@@ -42,6 +45,8 @@ export function ProfileView({
   const [country, setCountry] = useState(currentUser?.country || 'Myanmar');
   const [city, setCity] = useState(currentUser?.city || 'Yangon');
   const [savedFeedback, setSavedFeedback] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const [receiptBooking, setReceiptBooking] = useState<PackageBooking | null>(null);
 
   // Change password state (strictly for email sign-up users)
@@ -86,15 +91,20 @@ export function ProfileView({
     setCity(nextCities.length > 0 ? nextCities[0] : '');
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateCurrentProfile({
+    setProfileError(null);
+    const res = await updateCurrentProfile({
       name,
       phone,
       gender,
       country,
       city,
     });
+    if (!res.ok) {
+      setProfileError(res.error || 'Could not update profile.');
+      return;
+    }
     setSavedFeedback(true);
     setTimeout(() => setSavedFeedback(false), 2200);
   };
@@ -190,6 +200,46 @@ export function ProfileView({
         </div>
 
         <div className="space-y-4 lg:col-span-7">
+          {!emailVerified && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-600/35 dark:bg-amber-950/40 dark:text-amber-200">
+              <p className="font-bold">Verify your email address</p>
+              <p className="mt-0.5 text-amber-800 dark:text-amber-300">
+                Please open the verification link sent to <span className="font-mono">{currentUser.email}</span> to enable bookings and cloud profile saves.
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await refreshAuthVerification();
+                    setVerifyMsg(
+                      res.ok && !res.needsVerification
+                        ? 'Email verified! Your account is now synced.'
+                        : res.error || 'Still not verified yet. Check your inbox and try again.',
+                    );
+                  }}
+                  className="pressable rounded-lg bg-[#0B3C5D] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4]"
+                >
+                  I verified — refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await resendVerificationEmail();
+                    setVerifyMsg(
+                      res.ok
+                        ? 'Verification email sent.'
+                        : res.error || 'Could not resend email.',
+                    );
+                  }}
+                  className="pressable rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-transparent dark:text-amber-200"
+                >
+                  Resend email
+                </button>
+              </div>
+              {verifyMsg && <p className="mt-2 font-semibold">{verifyMsg}</p>}
+            </div>
+          )}
+
           {/* Account Details Form */}
           <form
             onSubmit={handleSaveProfile}
@@ -304,6 +354,12 @@ export function ProfileView({
                 )}
               </div>
             </div>
+
+            {profileError && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800/40 dark:bg-red-950/50 dark:text-red-300">
+                {profileError}
+              </p>
+            )}
 
             <button
               type="submit"
@@ -445,9 +501,15 @@ export function ProfileView({
                         </div>
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className="font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-sky-200">
-                          {formatMoney(order.totalAmount, order.currency)}
-                        </p>
+                        {isPricingConfirmed(order) ? (
+                          <p className="font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-sky-200">
+                            {formatMoney(order.totalAmount, order.currency)}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                            {t('pendingScaleShort')}
+                          </p>
+                        )}
                         <p className="text-[10px] font-semibold text-[#F26430] dark:text-[#FF8C3B]">
                           {t('viewReceipt')}
                         </p>
@@ -538,39 +600,60 @@ export function ProfileView({
                     <span className="text-slate-700 dark:text-slate-300">
                       {item.itemType} ({item.quantity} {item.unit})
                     </span>
-                    <span className="font-mono text-slate-900 tabular-nums dark:text-slate-100">
-                      {formatMoney(item.lineTotal, receiptBooking.currency)}
-                    </span>
+                    {isPricingConfirmed(receiptBooking) ? (
+                      <span className="font-mono text-slate-900 tabular-nums dark:text-slate-100">
+                        {formatMoney(item.lineTotal, receiptBooking.currency)}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        {t('pendingScaleShort')}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
 
-              <div className="space-y-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                  <span>{t('subtotal')}</span>
-                  <span className="font-mono tabular-nums">
-                    {formatMoney(receiptBooking.subtotal, receiptBooking.currency)}
-                  </span>
+              {isPricingConfirmed(receiptBooking) ? (
+                <div className="space-y-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                  {receiptBooking.confirmedWeightKg !== undefined && (
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                      <span>{t('confirmedWeightLabel')}</span>
+                      <span className="font-mono font-bold tabular-nums">
+                        {receiptBooking.confirmedWeightKg} kg
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                    <span>{t('subtotal')}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(receiptBooking.subtotal, receiptBooking.currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                    <span>{t('handlingFee')}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(receiptBooking.handlingFee, receiptBooking.currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between pt-1 text-sm font-extrabold text-[#0B3C5D] dark:text-white">
+                    <span>{t('confirmedDueLabel')}</span>
+                    <span className="font-mono text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
+                      {formatMoney(receiptBooking.totalAmount, receiptBooking.currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>{t('mmkEquivSnapshot')}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(receiptBooking.totalMmkSnapshot, 'MMK')}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                  <span>{t('handlingFee')}</span>
-                  <span className="font-mono tabular-nums">
-                    {formatMoney(receiptBooking.handlingFee, receiptBooking.currency)}
-                  </span>
+              ) : (
+                <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 p-2.5 text-[11px] text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/30 dark:text-amber-200">
+                  <p className="font-bold">{t('awaitingWeightPriceTitle')}</p>
+                  <p className="mt-0.5">{t('awaitingWeightPriceBody')}</p>
                 </div>
-                <div className="flex justify-between pt-1 text-sm font-extrabold text-[#0B3C5D] dark:text-white">
-                  <span>{t('totalLabel')}</span>
-                  <span className="font-mono text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
-                    {formatMoney(receiptBooking.totalAmount, receiptBooking.currency)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>{t('mmkEquivSnapshot')}</span>
-                  <span className="font-mono tabular-nums">
-                    {formatMoney(receiptBooking.totalMmkSnapshot, 'MMK')}
-                  </span>
-                </div>
-              </div>
+              )}
 
               <div className="border-t border-slate-100 pt-2.5 dark:border-slate-800">
                 <p className="font-bold text-[#0B3C5D] dark:text-slate-100">{t('auditEvents')}</p>

@@ -21,6 +21,16 @@ export const SUPPORTED_NATIVE_CURRENCIES: Exclude<CurrencyCode, 'MMK'>[] = [
   'THB',
 ];
 
+export const DEFAULT_FX_TO_MMK: Record<Exclude<CurrencyCode, 'MMK'>, number> = {
+  USD: 4450,
+  EUR: 4780,
+  JPY: 29.5,
+  KRW: 3.15,
+  SGD: 3320,
+  CNY: 615,
+  THB: 130,
+};
+
 export function formatMoney(amount: number, currency: CurrencyCode): string {
   const meta = CURRENCY_META[currency];
   const rounded = meta.decimals === 0 ? Math.round(amount) : Number(amount.toFixed(meta.decimals));

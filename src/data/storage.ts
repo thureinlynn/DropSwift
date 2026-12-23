@@ -20,10 +20,35 @@ export class LocalStorageCargoRepository implements CargoRepository {
       }
       const parsed = JSON.parse(raw) as Partial<AppDataState>;
       const seed = createSeedState();
+      const seedFacilitiesById = new Map(seed.facilities.map((f) => [f.id, f]));
+      const facilities =
+        Array.isArray(parsed.facilities) && parsed.facilities.length > 0
+          ? parsed.facilities.map((f) => ({
+              ...f,
+              addressFormatTips:
+                f.addressFormatTips ?? seedFacilitiesById.get(f.id)?.addressFormatTips ?? '',
+            }))
+          : seed.facilities;
+      const trips =
+        Array.isArray(parsed.trips) && parsed.trips.length > 0
+          ? parsed.trips.map((t) => {
+              const cleaned = { ...(t as typeof t & { airline?: string }) };
+              delete cleaned.airline;
+              return cleaned;
+            })
+          : seed.trips;
+      const bookings = Array.isArray(parsed.bookings)
+        ? parsed.bookings.map((b) => ({
+            ...b,
+            pricingConfirmed:
+              typeof b.pricingConfirmed === 'boolean' ? b.pricingConfirmed : b.status !== 'booked',
+          }))
+        : seed.bookings;
+
       return {
-        facilities: Array.isArray(parsed.facilities) && parsed.facilities.length > 0 ? parsed.facilities : seed.facilities,
-        trips: Array.isArray(parsed.trips) && parsed.trips.length > 0 ? parsed.trips : seed.trips,
-        bookings: Array.isArray(parsed.bookings) ? parsed.bookings : seed.bookings,
+        facilities,
+        trips,
+        bookings,
         users: Array.isArray(parsed.users) && parsed.users.length > 0 ? parsed.users : seed.users,
         settings: parsed.settings
           ? {

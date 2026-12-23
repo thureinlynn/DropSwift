@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Plus, Scale, Trash2, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import type { PackageBooking, PackageItem, RateCardItem } from '../types/domain';
 import {
   calculateBookingTotals,
   calculatePackageItemLineTotal,
+  calculateTotalWeightKg,
   validateBookingItems,
 } from '../utils/cargoLogic';
 import { formatMoney } from '../utils/currency';
@@ -20,7 +21,8 @@ interface BookingItemsEditorModalProps {
     recipientPhone: string;
     deliveryNotes?: string;
     items: PackageItem[];
-  }) => { ok: boolean; error?: string };
+    confirmedWeightKg?: number;
+  }) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
 
 export function BookingItemsEditorModal({
@@ -37,7 +39,11 @@ export function BookingItemsEditorModal({
   const [items, setItems] = useState<PackageItem[]>(() =>
     booking.items.map((item) => ({ ...item })),
   );
+  const [confirmedWeightInput, setConfirmedWeightInput] = useState<string>(
+    booking.confirmedWeightKg !== undefined ? String(booking.confirmedWeightKg) : '',
+  );
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const isAdmin = mode === 'admin';
 
@@ -135,7 +141,7 @@ export function BookingItemsEditorModal({
     [booking.currency, booking.mmkFxRateSnapshot, items],
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!recipientName.trim() || !recipientPhone.trim()) {
@@ -147,18 +153,29 @@ export function BookingItemsEditorModal({
       setError(items.length === 0 ? t('errBookingEmpty') : t('errInvalidItemQty'));
       return;
     }
-    const res = onSave({
-      recipientName: recipientName.trim(),
-      recipientPhone: recipientPhone.trim(),
-      deliveryNotes: deliveryNotes.trim() || undefined,
-      items: items.map((item) => ({
-        ...item,
-        itemType: item.itemType.trim(),
-        description: item.description?.trim() || undefined,
-      })),
-    });
-    if (!res.ok) {
-      setError(res.error || t('errSaveBooking'));
+    const parsedWeight = parseFloat(confirmedWeightInput);
+    const derivedWeight =
+      Number.isFinite(parsedWeight) && parsedWeight > 0
+        ? parsedWeight
+        : calculateTotalWeightKg(items) || undefined;
+    setSaving(true);
+    try {
+      const res = await onSave({
+        recipientName: recipientName.trim(),
+        recipientPhone: recipientPhone.trim(),
+        deliveryNotes: deliveryNotes.trim() || undefined,
+        items: items.map((item) => ({
+          ...item,
+          itemType: item.itemType.trim(),
+          description: item.description?.trim() || undefined,
+        })),
+        ...(isAdmin ? { confirmedWeightKg: derivedWeight } : {}),
+      });
+      if (!res.ok) {
+        setError(res.error || t('errSaveBooking'));
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -397,11 +414,8 @@ export function BookingItemsEditorModal({
                             </>
                           ) : (
                             <div className="col-span-2 flex flex-col justify-end text-right">
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {formatMoney(item.unitRate, booking.currency)} / {item.unit}
-                              </span>
-                              <span className="mt-1 font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
-                                {formatMoney(item.lineTotal, booking.currency)}
+                              <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                {t('confirmedAtHubLabel')}
                               </span>
                             </div>
                           )}
@@ -455,34 +469,69 @@ export function BookingItemsEditorModal({
                 />
               </div>
 
-              {/* Live Fee Breakdown */}
-              <section className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-sky-300/15 dark:bg-[#112A42]">
-                <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                  <span>{t('subtotalCurrency', { currency: booking.currency })}</span>
-                  <span className="font-mono tabular-nums">
-                    {formatMoney(totals.subtotal, booking.currency)}
-                  </span>
+              {/* Admin Confirmed Weight Field */}
+              {isAdmin && (
+                <div>
+                  <label
+                    htmlFor="edit-bk-weight"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    {t('confirmedWeightLabel')}
+                  </label>
+                  <input
+                    id="edit-bk-weight"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={confirmedWeightInput}
+                    onChange={(e) => setConfirmedWeightInput(e.target.value)}
+                    placeholder={
+                      calculateTotalWeightKg(items) > 0
+                        ? String(calculateTotalWeightKg(items))
+                        : 'e.g. 2.5'
+                    }
+                    className={`${fieldCls} font-mono tabular-nums`}
+                  />
                 </div>
-                <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                  <span>{t('handlingDocFee')}</span>
-                  <span className="font-mono tabular-nums">
-                    {formatMoney(totals.handlingFee, booking.currency)}
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between border-t border-slate-100 pt-2 text-sm dark:border-sky-300/10">
-                  <span className="font-bold text-slate-900 dark:text-slate-100">
-                    {t('totalLabel')} ({booking.currency})
-                  </span>
-                  <div className="text-right">
-                    <p className="font-mono font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
-                      {formatMoney(totals.totalAmount, booking.currency)}
-                    </p>
-                    <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                      ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
-                    </p>
+              )}
+
+              {/* Live Fee Breakdown (Admin) OR Pending Confirmation Notice (User) */}
+              {isAdmin ? (
+                <section className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-sky-300/15 dark:bg-[#112A42]">
+                  <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                    <span>{t('subtotalCurrency', { currency: booking.currency })}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(totals.subtotal, booking.currency)}
+                    </span>
                   </div>
-                </div>
-              </section>
+                  <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                    <span>{t('handlingDocFee')}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(totals.handlingFee, booking.currency)}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between border-t border-slate-100 pt-2 text-sm dark:border-sky-300/10">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      {t('totalLabel')} ({booking.currency})
+                    </span>
+                    <div className="text-right">
+                      <p className="font-mono font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
+                        {formatMoney(totals.totalAmount, booking.currency)}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                        ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              ) : (
+                <section className="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/75 p-3 text-xs dark:border-amber-500/25 dark:bg-amber-950/30">
+                  <Scale className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                  <p className="leading-relaxed text-amber-950/90 dark:text-amber-100/90">
+                    {t('bookingNoPriceBody')}
+                  </p>
+                </section>
+              )}
 
               {error && (
                 <p
@@ -504,9 +553,10 @@ export function BookingItemsEditorModal({
               </button>
               <button
                 type="submit"
-                className="pressable min-h-[44px] flex-1 rounded-xl bg-[#0B3C5D] text-sm font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                disabled={saving}
+                className="pressable min-h-[44px] flex-1 rounded-xl bg-[#0B3C5D] text-sm font-bold text-white hover:bg-[#072942] disabled:opacity-60 dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
               >
-                {t('saveChanges')}
+                {saving ? t('pleaseWait') : t('saveChanges')}
               </button>
             </div>
           </form>

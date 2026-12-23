@@ -74,6 +74,7 @@ function DropSwiftShell() {
     facility: Facility;
   } | null>(null);
   const [confirmationToast, setConfirmationToast] = useState<string | null>(null);
+  const [newlyBookedCode, setNewlyBookedCode] = useState<string | null>(null);
 
   useEffect(() => {
     const syncRoute = () => setIsAdminRoute(isAdminPath());
@@ -160,6 +161,7 @@ function DropSwiftShell() {
 
   const handleBooked = (trackingCode: string) => {
     setConfirmationToast(t('bookingToast', { trackingCode }));
+    setNewlyBookedCode(trackingCode);
     setActiveTab('packages');
     setTimeout(() => {
       setConfirmationToast((curr) =>
@@ -294,7 +296,11 @@ function DropSwiftShell() {
           {activeTab === 'home' && <HomeView onBookRequest={handleBookRequest} />}
           {activeTab === 'packages' && currentUser && (
             <Suspense fallback={<ViewFallback />}>
-              <PackagesView onExploreTrips={() => setActiveTab('home')} />
+              <PackagesView
+                onExploreTrips={() => setActiveTab('home')}
+                initialSelectedTrackingCode={newlyBookedCode}
+                onConsumeInitialSelection={() => setNewlyBookedCode(null)}
+              />
             </Suspense>
           )}
           {activeTab === 'profile' && currentUser && (

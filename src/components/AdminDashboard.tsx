@@ -5,12 +5,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Edit3,
+  Info,
   LayoutDashboard,
   Lock,
   LogOut,
   PackageCheck,
   PlaneTakeoff,
   Plus,
+  Scale,
   Send,
   ShieldCheck,
   Trash2,
@@ -21,23 +23,33 @@ import {
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
 import { BrandLogo } from './BrandLogo';
+import { CopyButton } from './CopyButton';
+import { CountryFlag } from './CountryFlag';
 import { ModalPortal } from './ModalPortal';
 import { BookingItemsEditorModal } from './BookingItemsEditorModal';
 import type {
   CurrencyCode,
   Facility,
   PackageBooking,
+  PackageItem,
   PackageStatus,
   RateCardItem,
   RegionCode,
   ShipmentTrip,
 } from '../types/domain';
 import {
+  calculateBookingTotals,
+  calculatePackageItemLineTotal,
+  calculateTotalWeightKg,
+  computeDefaultCutoffDate,
   formatShortDate,
+  generateUniqueTripCode,
   groupBookingsByTrip,
+  isPricingConfirmed,
   paginateItems,
   splitAccountsByRole,
   STATUS_SEQUENCE,
+  type StatusPricingConfirmation,
 } from '../utils/cargoLogic';
 import { formatMoney, SUPPORTED_NATIVE_CURRENCIES } from '../utils/currency';
 import { Avatar } from './Avatar';
@@ -52,7 +64,7 @@ interface AdminDashboardProps {
 const REGION_OPTIONS: RegionCode[] = ['US', 'EU', 'JP', 'KR', 'SG', 'CN', 'TH'];
 
 function AdminConsoleLogin({ onExit }: { onExit: () => void }) {
-  const { currentUser, signInWithEmail, signInAsDemoAdmin, signOut } = useApp();
+  const { currentUser, signInWithEmail, signInWithGoogle, signOut } = useApp();
   const { t } = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -69,6 +81,10 @@ function AdminConsoleLogin({ onExit }: { onExit: () => void }) {
         setError(result.error || t('errInvalidCredentials'));
         return;
       }
+      if (result.needsVerification) {
+        setError('Please verify your email address before accessing the Admin Console.');
+        return;
+      }
       if (result.user?.role !== 'admin') {
         await signOut();
         setError(t('errNotAdmin'));
@@ -78,13 +94,18 @@ function AdminConsoleLogin({ onExit }: { onExit: () => void }) {
     }
   };
 
-  const handleDemoAdmin = async () => {
+  const handleGoogleAdmin = async () => {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await signInAsDemoAdmin();
+      const res = await signInWithGoogle();
       if (!res.ok) {
-        setError(res.error || t('errDemoAdminUnavailable'));
+        setError(res.error || 'Google sign-in failed.');
+        return;
+      }
+      if (res.user?.role !== 'admin') {
+        await signOut();
+        setError(t('errNotAdmin'));
       }
     } finally {
       setSubmitting(false);
@@ -185,11 +206,16 @@ function AdminConsoleLogin({ onExit }: { onExit: () => void }) {
             <button
               type="button"
               disabled={submitting}
-              onClick={handleDemoAdmin}
-              className="pressable flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#FFF1EB] px-4 text-xs font-bold text-[#F26430] ring-1 ring-[#F26430]/25 hover:bg-[#F26430] hover:text-white disabled:opacity-60 dark:bg-[#2A1B17] dark:text-[#FF8C3B] dark:ring-[#FF8C3B]/30 dark:hover:bg-[#F26430] dark:hover:text-white"
+              onClick={handleGoogleAdmin}
+              className="pressable flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:hover:bg-[#122C44]"
             >
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              {t('testDemoAdmin')}
+              <svg className="h-4.5 w-4.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+              </svg>
+              {t('continueGoogle')}
             </button>
           </div>
 
@@ -219,8 +245,8 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     deleteBooking,
     updatePackageStatus,
     bulkDispatchTrip,
-    createAdminAccount,
     updateUserRole,
+    seedInitialCatalog,
   } = useApp();
   const { t, tripStatusLabel, packageStatusLabel } = useI18n();
 
@@ -229,13 +255,10 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
 
   // Editors
   const [editingFacility, setEditingFacility] = useState<Facility | null>(null);
-  const [editingTrip, setEditingTrip] = useState<ShipmentTrip | null>(null);
+  const [editingTrip, setEditingTrip] = useState<{ trip: ShipmentTrip; isNew: boolean } | null>(null);
   const [editingBooking, setEditingBooking] = useState<PackageBooking | null>(null);
   const [confirmDeleteBookingId, setConfirmDeleteBookingId] = useState<string | null>(null);
   const [statusUpdateTarget, setStatusUpdateTarget] = useState<PackageBooking | null>(null);
-  const [statusValue, setStatusValue] = useState<PackageStatus>('received');
-  const [statusLocation, setStatusLocation] = useState('');
-  const [statusNote, setStatusNote] = useState('');
 
   // Filters & Pagination
   const [bookingSearch, setBookingSearch] = useState('');
@@ -244,13 +267,9 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   const [tripPage, setTripPage] = useState(1);
   const [userPage, setUserPage] = useState(1);
 
-  // New Admin form
-  const [adminName, setAdminName] = useState('');
-  const [adminEmail, setAdminEmail] = useState('');
-  const [adminPhone, setAdminPhone] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [adminError, setAdminError] = useState<string | null>(null);
+  // Admin actions state
   const [accountError, setAccountError] = useState<string | null>(null);
+  const [seedingCatalog, setSeedingCatalog] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -330,14 +349,34 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     { id: 'admins', label: t('adminAdmins'), shortLabel: t('adminTabShortAccounts'), Icon: Users },
   ];
 
-  const handleBulkDispatch = (trip: ShipmentTrip) => {
-    const result = bulkDispatchTrip(trip.id);
-    if (!result) return;
-    showToast(
-      `Trip ${result.tripCode} marked departed. ${result.dispatchedCount} received ${
-        result.dispatchedCount === 1 ? 'package' : 'packages'
-      } moved to In Transit.`,
-    );
+  const handleBulkDispatch = async (trip: ShipmentTrip) => {
+    try {
+      const result = await bulkDispatchTrip(trip.id);
+      if (!result) return;
+      showToast(
+        `Trip ${result.tripCode} marked departed. ${result.dispatchedCount} received ${
+          result.dispatchedCount === 1 ? 'package' : 'packages'
+        } moved to In Transit.`,
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Bulk dispatch failed.');
+    }
+  };
+
+  const handleSeedInitialCatalog = async () => {
+    setSeedingCatalog(true);
+    try {
+      const res = await seedInitialCatalog();
+      if (!res.ok) {
+        showToast(res.error || 'Could not load default hubs & trips.');
+        return;
+      }
+      showToast(
+        `Loaded ${res.facilitiesCount ?? 0} hubs and ${res.tripsCount ?? 0} sample trips to Firestore.`,
+      );
+    } finally {
+      setSeedingCatalog(false);
+    }
   };
 
   const openNewFacility = () => {
@@ -356,46 +395,33 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       viber: '',
       whatsapp: '',
       operatingHours: 'Mon–Sat · 09:00–18:00',
+      addressFormatTips: '',
     });
   };
 
   const openNewTrip = () => {
     const firstFacility = state.facilities[0];
+    const defaultDeparture = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    defaultDeparture.setUTCHours(6, 0, 0, 0);
+    const departureIso = defaultDeparture.toISOString();
+    const autoCode = generateUniqueTripCode(firstFacility, departureIso, state.trips);
     setEditingTrip({
-      id: `trip-${Date.now()}`,
-      tripCode: '',
-      facilityId: firstFacility?.id || '',
-      originCity: firstFacility?.city || '',
-      destinationCity: 'Yangon',
-      departureDate: '2027-01-12T06:00:00Z',
-      cutoffDate: '2027-01-11T12:00:00Z',
-      estimatedDurationDays: '2–4 days',
-      airline: '',
-      status: 'scheduled',
-      rateCard: [
-        { id: `r-${Date.now()}`, itemType: 'General Cargo', unit: 'kg', rate: 10, minCharge: 10 },
-      ],
+      isNew: true,
+      trip: {
+        id: `trip-${Date.now()}`,
+        tripCode: autoCode,
+        facilityId: firstFacility?.id || '',
+        originCity: firstFacility?.city || '',
+        destinationCity: 'Yangon',
+        departureDate: departureIso,
+        cutoffDate: computeDefaultCutoffDate(departureIso),
+        estimatedDurationDays: '2–4 days',
+        status: 'scheduled',
+        rateCard: [
+          { id: `r-${Date.now()}`, itemType: 'General Cargo', unit: 'kg', rate: 10, minCharge: 10 },
+        ],
+      },
     });
-  };
-
-  const handleCreateAdmin = (e: React.FormEvent) => {
-    e.preventDefault();
-    setAdminError(null);
-    const res = createAdminAccount({
-      name: adminName,
-      email: adminEmail,
-      phone: adminPhone,
-      password: adminPassword,
-    });
-    if (!res.ok) {
-      setAdminError(res.error || 'Could not create admin account.');
-      return;
-    }
-    setAdminName('');
-    setAdminEmail('');
-    setAdminPhone('');
-    setAdminPassword('');
-    showToast(`Created admin account for ${res.user?.email}.`);
   };
 
   const inputBaseClass =
@@ -512,6 +538,28 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 ))}
               </div>
 
+              {state.facilities.length === 0 && state.trips.length === 0 && (
+                <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#0A7EA4]/25 bg-[#E9F5FA]/70 p-4 dark:border-sky-300/20 dark:bg-[#0B2338]">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#0B3C5D] dark:text-white">
+                      Your Firestore database is empty
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                      Load the 7 default origin hubs (US, EU, JP, KR, SG, CN, TH) and sample air cargo trips to get started.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={seedingCatalog}
+                    onClick={handleSeedInitialCatalog}
+                    className="pressable inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#0B3C5D] px-4 text-xs font-bold text-white hover:bg-[#072942] disabled:opacity-60 dark:bg-[#0A7EA4]"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    {seedingCatalog ? 'Loading…' : 'Load Default Hubs & Trips'}
+                  </button>
+                </section>
+              )}
+
               <section className="rounded-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134]">
                 <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 dark:border-sky-300/10 lg:px-5">
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -533,13 +581,15 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                       const receivedCount = state.bookings.filter(
                         (b) => b.tripId === trip.id && b.status === 'received',
                       ).length;
+                      const fac = facilitiesById[trip.facilityId];
                       return (
                         <div
                           key={trip.id}
                           className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 lg:px-5"
                         >
                           <div>
-                            <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                            <p className="flex items-center gap-1.5 font-mono text-sm font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                              <CountryFlag region={fac?.region} className="h-3.5 w-5" />
                               {trip.tripCode} · {trip.originCity} → {trip.destinationCity}
                             </p>
                             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -587,8 +637,9 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                     className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-sky-300/15 dark:bg-[#0D2134]"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-mono text-xs font-medium text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1.5 font-mono text-xs font-medium text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                          <CountryFlag region={fac.region} className="h-3.5 w-5" />
                           {fac.code} · {fac.currency} · 1 = {fac.mmkFxRate} MMK
                         </p>
                         <h3 className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100">{fac.name}</h3>
@@ -600,15 +651,39 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                         type="button"
                         onClick={() => setEditingFacility({ ...fac })}
                         aria-label={`Edit ${fac.name}`}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-300 dark:hover:bg-white/10"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-300 dark:hover:bg-white/10"
                       >
                         <Edit3 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
-                    <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 text-xs text-slate-600 dark:border-sky-300/10 dark:text-slate-300">
-                      <p><strong>{t('hubLabel')}</strong> {fac.facilityAddress}</p>
-                      <p><strong>{t('pickupLabel')}</strong> {fac.pickupAddress}</p>
-                      <p className="font-mono tabular-nums">{fac.phone}</p>
+                    <div className="mt-3 space-y-2 border-t border-slate-100 pt-2.5 text-xs dark:border-sky-300/10">
+                      <div className="rounded-xl bg-slate-50/90 p-2.5 dark:bg-[#0A1A2A]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            {t('hubLabel')}
+                          </span>
+                          <CopyButton
+                            text={fac.facilityAddress}
+                            ariaLabel={`${t('copyBtn')} ${fac.name}`}
+                            className="min-h-[26px] px-2 text-[11px]"
+                          />
+                        </div>
+                        <p className="mt-1 select-all font-bold leading-snug text-[#0B3C5D] dark:text-slate-100">
+                          {fac.facilityAddress}
+                        </p>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300">
+                        <strong>{t('pickupLabel')}</strong> {fac.pickupAddress}
+                      </p>
+                      {fac.addressFormatTips && fac.addressFormatTips.trim() && (
+                        <p className="line-clamp-2 rounded-lg bg-amber-50/80 px-2.5 py-1.5 text-[11px] text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                          <strong className="mr-1">{t('addressFormatTipsShort')}:</strong>
+                          {fac.addressFormatTips.replace(/\n/g, ' · ')}
+                        </p>
+                      )}
+                      <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                        {fac.phone} · {fac.operatingHours}
+                      </p>
                     </div>
                   </article>
                 ))}
@@ -645,10 +720,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                       <article key={trip.id} className="space-y-3 p-4">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                            <p className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                              <CountryFlag region={fac?.region} className="h-3.5 w-5" />
                               {trip.tripCode}
                             </p>
-                            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                            <h3 className="mt-0.5 text-sm font-bold text-slate-900 dark:text-slate-100">
                               {trip.originCity} → {trip.destinationCity}
                             </h3>
                             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -678,8 +754,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                             type="button"
                             onClick={() =>
                               setEditingTrip({
-                                ...trip,
-                                rateCard: trip.rateCard.map((r) => ({ ...r })),
+                                isNew: false,
+                                trip: {
+                                  ...trip,
+                                  rateCard: trip.rateCard.map((r) => ({ ...r })),
+                                },
                               })
                             }
                             className="pressable min-h-[38px] rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
@@ -721,10 +800,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                       return (
                         <tr key={trip.id} className="hover:bg-slate-50/70 dark:hover:bg-white/5">
                           <td className="px-4 py-3">
-                            <p className="font-mono text-xs font-semibold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                            <p className="flex items-center gap-1.5 font-mono text-xs font-semibold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                              <CountryFlag region={fac?.region} className="h-3.5 w-5" />
                               {trip.tripCode}
                             </p>
-                            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                            <p className="mt-0.5 text-sm font-medium text-slate-900 dark:text-slate-100">
                               {trip.originCity} → {trip.destinationCity}
                             </p>
                             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -746,8 +826,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                 type="button"
                                 onClick={() =>
                                   setEditingTrip({
-                                    ...trip,
-                                    rateCard: trip.rateCard.map((r) => ({ ...r })),
+                                    isNew: false,
+                                    trip: {
+                                      ...trip,
+                                      rateCard: trip.rateCard.map((r) => ({ ...r })),
+                                    },
                                   })
                                 }
                                 className="min-h-[34px] rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
@@ -823,10 +906,14 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#E9F5FA]/70 px-4 py-3 dark:border-sky-300/10 dark:bg-[#112A42]">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <PlaneTakeoff
-                                className="h-4 w-4 shrink-0 text-[#0B3C5D] dark:text-[#7DD3FC]"
-                                aria-hidden="true"
-                              />
+                              {trip ? (
+                                <CountryFlag region={facilitiesById[trip.facilityId]?.region} className="h-3.5 w-5" />
+                              ) : (
+                                <PlaneTakeoff
+                                  className="h-4 w-4 shrink-0 text-[#0B3C5D] dark:text-[#7DD3FC]"
+                                  aria-hidden="true"
+                                />
+                              )}
                               <h2
                                 id={`trip-group-${group.tripId}`}
                                 className="font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]"
@@ -877,9 +964,22 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                   </p>
                                 </div>
                                 <div className="shrink-0 text-right">
-                                  <p className="font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
-                                    {formatMoney(booking.totalAmount, booking.currency)}
-                                  </p>
+                                  {isPricingConfirmed(booking) ? (
+                                    <>
+                                      <p className="font-mono text-sm font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                                        {formatMoney(booking.totalAmount, booking.currency)}
+                                      </p>
+                                      {booking.confirmedWeightKg !== undefined && (
+                                        <p className="font-mono text-[10px] text-emerald-700 tabular-nums dark:text-emerald-300">
+                                          {booking.confirmedWeightKg} kg
+                                        </p>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <p className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                                      {t('pendingScaleShort')}
+                                    </p>
+                                  )}
                                   <p className="mt-0.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
                                     {packageStatusLabel(booking.status)}
                                   </p>
@@ -910,26 +1010,23 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setStatusUpdateTarget(booking);
-                                    setStatusValue(booking.status === 'booked' ? 'received' : booking.status);
-                                    setStatusLocation(facilitiesById[booking.facilityId]?.name || '');
-                                    setStatusNote('');
-                                  }}
+                                  onClick={() => setStatusUpdateTarget(booking)}
                                   className="min-h-[36px] flex-1 rounded-xl bg-[#0B3C5D] px-3 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
                                 >
-                                  {t('updateStatus')}
+                                  {booking.status === 'booked' ? t('confirmAndReceiveBtn') : t('updateStatus')}
                                 </button>
                                 {confirmDeleteBookingId === booking.id ? (
                                   <div className="flex w-full items-center gap-2">
                                     <button
                                       type="button"
-                                      onClick={() => {
+                                      onClick={async () => {
                                         const code = booking.trackingCode;
-                                        const res = deleteBooking(booking.id);
+                                        const res = await deleteBooking(booking.id);
                                         if (res.ok) {
                                           setConfirmDeleteBookingId(null);
                                           showToast(t('bookingCancelledToast', { trackingCode: code }));
+                                        } else if (res.error) {
+                                          showToast(res.error);
                                         }
                                       }}
                                       className="min-h-[36px] flex-1 rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700"
@@ -993,8 +1090,23 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                     {booking.recipientPhone}
                                   </p>
                                 </td>
-                                <td className="px-4 py-3 text-right font-mono text-sm font-semibold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
-                                  {formatMoney(booking.totalAmount, booking.currency)}
+                                <td className="px-4 py-3 text-right">
+                                  {isPricingConfirmed(booking) ? (
+                                    <div>
+                                      <p className="font-mono text-sm font-semibold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                                        {formatMoney(booking.totalAmount, booking.currency)}
+                                      </p>
+                                      {booking.confirmedWeightKg !== undefined && (
+                                        <p className="font-mono text-[10px] text-emerald-700 tabular-nums dark:text-emerald-300">
+                                          {booking.confirmedWeightKg} kg
+                                        </p>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                                      {t('pendingScaleShort')}
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="px-4 py-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
                                   {packageStatusLabel(booking.status)}
@@ -1015,26 +1127,23 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setStatusUpdateTarget(booking);
-                                        setStatusValue(booking.status === 'booked' ? 'received' : booking.status);
-                                        setStatusLocation(facilitiesById[booking.facilityId]?.name || '');
-                                        setStatusNote('');
-                                      }}
+                                      onClick={() => setStatusUpdateTarget(booking)}
                                       className="min-h-[34px] rounded-lg bg-[#0B3C5D] px-2.5 text-xs font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
                                     >
-                                      {t('updateStatus')}
+                                      {booking.status === 'booked' ? t('confirmAndReceiveBtn') : t('updateStatus')}
                                     </button>
                                     {confirmDeleteBookingId === booking.id ? (
                                       <div className="inline-flex items-center gap-1">
                                         <button
                                           type="button"
-                                          onClick={() => {
+                                          onClick={async () => {
                                             const code = booking.trackingCode;
-                                            const res = deleteBooking(booking.id);
+                                            const res = await deleteBooking(booking.id);
                                             if (res.ok) {
                                               setConfirmDeleteBookingId(null);
                                               showToast(t('bookingCancelledToast', { trackingCode: code }));
+                                            } else if (res.error) {
+                                              showToast(res.error);
                                             }
                                           }}
                                           className="min-h-[34px] rounded-lg bg-red-600 px-2.5 text-xs font-bold text-white hover:bg-red-700"
@@ -1181,9 +1290,9 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                 {canDemote && (
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={async () => {
                                       setAccountError(null);
-                                      const res = updateUserRole(u.id, 'user');
+                                      const res = await updateUserRole(u.id, 'user');
                                       if (!res.ok) {
                                         setAccountError(res.error || 'Could not update role.');
                                       } else {
@@ -1270,9 +1379,9 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                                   </span>
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={async () => {
                                       setAccountError(null);
-                                      const res = updateUserRole(u.id, 'admin');
+                                      const res = await updateUserRole(u.id, 'admin');
                                       if (!res.ok) {
                                         setAccountError(res.error || 'Could not update role.');
                                       } else {
@@ -1298,79 +1407,28 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                   </section>
                 </div>
 
-                {/* Side Column: Create Admin Account Form */}
+                {/* Side Column: How to Grant Admin Access */}
                 <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-sky-300/15 dark:bg-[#0D2134] lg:col-span-4 lg:p-5">
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {t('createAdminAccount')}
-                  </h2>
-                  <form onSubmit={handleCreateAdmin} className="mt-4 space-y-3">
-                    <div>
-                      <label htmlFor="adm-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                        {t('fullName')}
-                      </label>
-                      <input
-                        id="adm-name"
-                        type="text"
-                        required
-                        value={adminName}
-                        onChange={(e) => setAdminName(e.target.value)}
-                        className={inputBaseClass}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="adm-email" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                        {t('emailAddress')}
-                      </label>
-                      <input
-                        id="adm-email"
-                        type="email"
-                        required
-                        value={adminEmail}
-                        onChange={(e) => setAdminEmail(e.target.value)}
-                        className={inputBaseClass}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="adm-phone" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                        {t('phoneLabel')}
-                      </label>
-                      <input
-                        id="adm-phone"
-                        type="tel"
-                        value={adminPhone}
-                        onChange={(e) => setAdminPhone(e.target.value)}
-                        className={inputBaseClass}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="adm-pass" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                        {t('temporaryPassword')}
-                      </label>
-                      <input
-                        id="adm-pass"
-                        type="password"
-                        required
-                        minLength={6}
-                        value={adminPassword}
-                        onChange={(e) => setAdminPassword(e.target.value)}
-                        className={inputBaseClass}
-                      />
-                    </div>
-                    {adminError && (
-                      <p
-                        role="alert"
-                        className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300"
-                      >
-                        {adminError}
-                      </p>
-                    )}
-                    <button
-                      type="submit"
-                      className="pressable min-h-[44px] w-full rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
-                    >
-                      {t('createAdminBtn')}
-                    </button>
-                  </form>
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4.5 w-4.5 text-[#F26430] dark:text-[#FF8C3B]" aria-hidden="true" />
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Adding New Admins
+                    </h2>
+                  </div>
+                  <ol className="mt-3 space-y-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                    <li>
+                      <span className="font-bold text-[#0B3C5D] dark:text-sky-300">1.</span> Ask your teammate to sign in once with Google (or a verified email) on DropSwift.
+                    </li>
+                    <li>
+                      <span className="font-bold text-[#0B3C5D] dark:text-sky-300">2.</span> Find their account in the <span className="font-semibold">User Accounts</span> section.
+                    </li>
+                    <li>
+                      <span className="font-bold text-[#0B3C5D] dark:text-sky-300">3.</span> Click <span className="font-semibold">{t('promoteToAdmin')}</span> to grant instant access to the Admin Console.
+                    </li>
+                  </ol>
+                  <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 dark:border-sky-300/10 dark:bg-[#091A2A] dark:text-slate-400">
+                    Role changes are synced immediately to Firestore (<span className="font-mono">/admins</span>) and protected by security rules.
+                  </p>
                 </section>
               </div>
             </div>
@@ -1418,8 +1476,12 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
         <FacilityEditorModal
           facility={editingFacility}
           onClose={() => setEditingFacility(null)}
-          onSave={(fac) => {
-            saveFacility(fac);
+          onSave={async (fac) => {
+            const res = await saveFacility(fac);
+            if (!res.ok) {
+              showToast(res.error || 'Could not save facility.');
+              return;
+            }
             setEditingFacility(null);
             showToast(`Saved facility ${fac.name}.`);
           }}
@@ -1429,11 +1491,17 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       {/* Trip Editor Modal */}
       {editingTrip && (
         <TripEditorModal
-          trip={editingTrip}
+          trip={editingTrip.trip}
+          isNew={editingTrip.isNew}
+          existingTrips={state.trips}
           facilities={state.facilities}
           onClose={() => setEditingTrip(null)}
-          onSave={(trip) => {
-            saveTrip(trip);
+          onSave={async (trip) => {
+            const res = await saveTrip(trip);
+            if (!res.ok) {
+              showToast(res.error || 'Could not save trip.');
+              return;
+            }
             setEditingTrip(null);
             showToast(`Saved trip ${trip.tripCode}.`);
           }}
@@ -1447,8 +1515,8 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           rateCard={state.trips.find((tr) => tr.id === editingBooking.tripId)?.rateCard || []}
           mode="admin"
           onClose={() => setEditingBooking(null)}
-          onSave={(patch) => {
-            const res = updateBookingDetails(editingBooking.id, patch);
+          onSave={async (patch) => {
+            const res = await updateBookingDetails(editingBooking.id, patch);
             if (res.ok) {
               const code = editingBooking.trackingCode;
               setEditingBooking(null);
@@ -1459,95 +1527,39 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
         />
       )}
 
-      {/* Update Package Status Modal */}
+      {/* Update Package Status & Hub Scale/Price Confirmation Modal */}
       {statusUpdateTarget && (
-        <ModalPortal>
-          <div
-            className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
-            role="dialog"
-            aria-modal="true"
-            onClick={() => setStatusUpdateTarget(null)}
-          >
-            <div
-              className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                  {statusUpdateTarget.trackingCode}
-                </p>
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  {t('updateTrackingStatus')}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setStatusUpdateTarget(null)}
-                aria-label="Close status update dialog"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/10"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label htmlFor="upd-status" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {t('newStatus')}
-                </label>
-                <select
-                  id="upd-status"
-                  value={statusValue}
-                  onChange={(e) => setStatusValue(e.target.value as PackageStatus)}
-                  className={inputBaseClass}
-                >
-                  {STATUS_SEQUENCE.map((st) => (
-                    <option key={st} value={st}>
-                      {packageStatusLabel(st)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="upd-loc" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {t('locationLabel')}
-                </label>
-                <input
-                  id="upd-loc"
-                  type="text"
-                  value={statusLocation}
-                  onChange={(e) => setStatusLocation(e.target.value)}
-                  className={inputBaseClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="upd-note" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {t('statusNoteOptional')}
-                </label>
-                <input
-                  id="upd-note"
-                  type="text"
-                  value={statusNote}
-                  onChange={(e) => setStatusNote(e.target.value)}
-                  placeholder={t('statusNotePlaceholder')}
-                  className={inputBaseClass}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  updatePackageStatus(statusUpdateTarget.id, statusValue, statusLocation, statusNote);
-                  showToast(`${statusUpdateTarget.trackingCode} updated to ${packageStatusLabel(statusValue)}.`);
-                  setStatusUpdateTarget(null);
-                }}
-                className="pressable min-h-[44px] w-full rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
-              >
-                {t('saveStatus')}
-              </button>
-            </div>
-            </div>
-          </div>
-        </ModalPortal>
+        <StatusUpdateModal
+          booking={statusUpdateTarget}
+          facility={facilitiesById[statusUpdateTarget.facilityId]}
+          rateCard={state.trips.find((tr) => tr.id === statusUpdateTarget.tripId)?.rateCard || []}
+          onClose={() => setStatusUpdateTarget(null)}
+          onSave={async (nextStatus, location, note, pricingConfirmation) => {
+            const res = await updatePackageStatus(
+              statusUpdateTarget.id,
+              nextStatus,
+              location,
+              note,
+              pricingConfirmation,
+            );
+            if (!res.ok) {
+              showToast(res.error || 'Could not update package status.');
+              return;
+            }
+            showToast(
+              pricingConfirmation?.pricingConfirmed
+                ? t('statusConfirmedToast', {
+                    trackingCode: statusUpdateTarget.trackingCode,
+                    amount: formatMoney(
+                      pricingConfirmation.totalAmount ?? statusUpdateTarget.totalAmount,
+                      statusUpdateTarget.currency,
+                    ),
+                  })
+                : `${statusUpdateTarget.trackingCode} updated to ${packageStatusLabel(nextStatus)}.`,
+            );
+            setStatusUpdateTarget(null);
+          }}
+        />
       )}
     </div>
   );
@@ -1727,19 +1739,72 @@ function FacilityEditorModal({
             />
           </div>
         </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('facilityAddressLabel')}</label>
-          <input
+        <div className="rounded-xl border border-[#0B3C5D]/20 bg-[#FAFDFE] p-3 dark:border-sky-300/20 dark:bg-[#091A2A]">
+          <label
+            htmlFor="fac-address"
+            className="block text-xs font-extrabold text-[#0B3C5D] dark:text-[#7DD3FC]"
+          >
+            {t('facilityAddressLabel')} *
+          </label>
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            {t('facilityAddressSeriousHint')}
+          </p>
+          <textarea
+            id="fac-address"
+            required
+            rows={2}
             value={draft.facilityAddress}
             onChange={(e) => setDraft({ ...draft, facilityAddress: e.target.value })}
-            className={fieldCls}
+            placeholder="Street, building, floor, district, city, postal code"
+            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/25 dark:bg-[#0A1A2A] dark:text-white dark:focus:border-[#38BDF8]"
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('pickupAddressLabel')}</label>
-          <input
+          <label
+            htmlFor="fac-pickup"
+            className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+          >
+            {t('pickupAddressLabel')}
+          </label>
+          <textarea
+            id="fac-pickup"
+            rows={2}
             value={draft.pickupAddress}
             onChange={(e) => setDraft({ ...draft, pickupAddress: e.target.value })}
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:focus:border-[#38BDF8]"
+          />
+        </div>
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 dark:border-amber-500/25 dark:bg-amber-950/25">
+          <label
+            htmlFor="fac-tips"
+            className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200"
+          >
+            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t('addressFormatTipsInputLabel')}
+          </label>
+          <p className="mt-0.5 text-[11px] text-amber-800/85 dark:text-amber-200/80">
+            {t('addressFormatTipsInputHint')}
+          </p>
+          <textarea
+            id="fac-tips"
+            rows={4}
+            value={draft.addressFormatTips || ''}
+            onChange={(e) => setDraft({ ...draft, addressFormatTips: e.target.value })}
+            placeholder={
+              'Recipient: DropSwift c/o [Your Name]\nLine 2: [Tracking Code]\nTip: Write tracking code on 2 sides of your parcel.'
+            }
+            className="mt-1.5 w-full rounded-lg border border-amber-300/70 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none dark:border-amber-500/30 dark:bg-[#0A1A2A] dark:text-slate-100 dark:placeholder:text-slate-500"
+          />
+        </div>
+        <div>
+          <label htmlFor="fac-hours" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            {t('hoursLabel')}
+          </label>
+          <input
+            id="fac-hours"
+            value={draft.operatingHours}
+            onChange={(e) => setDraft({ ...draft, operatingHours: e.target.value })}
+            placeholder="Mon–Sat · 09:00–18:00"
             className={fieldCls}
           />
         </div>
@@ -1790,19 +1855,318 @@ function FacilityEditorModal({
   );
 }
 
+function StatusUpdateModal({
+  booking,
+  facility,
+  rateCard,
+  onClose,
+  onSave,
+}: {
+  booking: PackageBooking;
+  facility?: Facility;
+  rateCard: RateCardItem[];
+  onClose: () => void;
+  onSave: (
+    nextStatus: PackageStatus,
+    location: string,
+    note: string,
+    pricingConfirmation?: StatusPricingConfirmation,
+  ) => void;
+}) {
+  const { t, packageStatusLabel } = useI18n();
+  const [statusValue, setStatusValue] = useState<PackageStatus>(
+    booking.status === 'booked' ? 'received' : booking.status,
+  );
+  const [statusLocation, setStatusLocation] = useState(facility?.name || '');
+  const [statusNote, setStatusNote] = useState('');
+  const [items, setItems] = useState<PackageItem[]>(() =>
+    booking.items.map((item) => ({ ...item })),
+  );
+  const [weightInput, setWeightInput] = useState<string>(() => {
+    if (booking.confirmedWeightKg !== undefined) return String(booking.confirmedWeightKg);
+    const kgSum = calculateTotalWeightKg(booking.items);
+    return kgSum > 0 ? String(kgSum) : '';
+  });
+
+  const needsScaleConfirm =
+    statusValue === 'received' ||
+    (statusValue !== 'booked' && !isPricingConfirmed(booking));
+
+  const totals = useMemo(
+    () => calculateBookingTotals(items, booking.currency, booking.mmkFxRateSnapshot),
+    [booking.currency, booking.mmkFxRateSnapshot, items],
+  );
+
+  const updateItemLine = (idx: number, patch: Partial<PackageItem>) => {
+    setItems((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const merged = { ...item, ...patch };
+        const preset = rateCard.find((r) => r.id === merged.rateCardItemId);
+        const lineTotal = calculatePackageItemLineTotal(
+          {
+            id: merged.rateCardItemId,
+            itemType: merged.itemType,
+            unit: merged.unit,
+            rate: merged.unitRate,
+            minCharge:
+              preset && preset.rate === merged.unitRate && preset.unit === merged.unit
+                ? preset.minCharge
+                : undefined,
+          },
+          merged.quantity,
+        );
+        return { ...merged, lineTotal };
+      }),
+    );
+  };
+
+  const handleConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedWeight = parseFloat(weightInput);
+    const confirmedWeightKg =
+      Number.isFinite(parsedWeight) && parsedWeight > 0
+        ? parsedWeight
+        : calculateTotalWeightKg(items) || undefined;
+
+    if (needsScaleConfirm) {
+      const autoNote =
+        statusNote.trim() ||
+        `Weighed${confirmedWeightKg ? ` (${confirmedWeightKg} kg)` : ''} and final due confirmed at ${formatMoney(totals.totalAmount, booking.currency)}.`;
+      onSave(statusValue, statusLocation, autoNote, {
+        items,
+        subtotal: totals.subtotal,
+        handlingFee: totals.handlingFee,
+        totalAmount: totals.totalAmount,
+        totalMmkSnapshot: totals.totalMmkSnapshot,
+        pricingConfirmed: true,
+        confirmedWeightKg,
+      });
+      return;
+    }
+
+    onSave(statusValue, statusLocation, statusNote);
+  };
+
+  const fieldCls =
+    'mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#38BDF8]';
+
+  return (
+    <ModalPortal>
+      <div
+        className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        onClick={onClose}
+      >
+        <form
+          onSubmit={handleConfirm}
+          className="animate-sheet-up pb-safe max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1.5 font-mono text-xs text-slate-500 dark:text-slate-400">
+                <CountryFlag region={facility?.region} className="h-3.5 w-5" />
+                {booking.trackingCode} · {booking.currency}
+              </p>
+              <h2 className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100">
+                {t('updateTrackingStatus')}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close status update dialog"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/10"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mt-4 space-y-3.5">
+            <div>
+              <label htmlFor="upd-status" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {t('newStatus')}
+              </label>
+              <select
+                id="upd-status"
+                value={statusValue}
+                onChange={(e) => setStatusValue(e.target.value as PackageStatus)}
+                className={fieldCls}
+              >
+                {STATUS_SEQUENCE.map((st) => (
+                  <option key={st} value={st}>
+                    {packageStatusLabel(st)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {needsScaleConfirm && (
+              <section className="space-y-3 rounded-2xl border border-[#0A7EA4]/25 bg-[#E9F5FA]/60 p-3.5 dark:border-sky-300/20 dark:bg-[#091A2A]">
+                <div className="flex items-start gap-2">
+                  <Scale className="mt-0.5 h-4 w-4 shrink-0 text-[#0A7EA4] dark:text-sky-300" aria-hidden="true" />
+                  <div>
+                    <h3 className="text-xs font-bold text-[#0B3C5D] dark:text-sky-200">
+                      {t('hubScaleConfirmTitle')}
+                    </h3>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      {t('hubScaleConfirmSub')}
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="upd-weight" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    {t('actualWeightKgLabel')}
+                  </label>
+                  <input
+                    id="upd-weight"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={weightInput}
+                    onChange={(e) => setWeightInput(e.target.value)}
+                    placeholder="e.g. 4.8"
+                    className={`${fieldCls} font-mono tabular-nums`}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  {items.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-200/80 bg-white p-2.5 text-xs dark:border-sky-300/15 dark:bg-[#0D2134]"
+                    >
+                      <p className="font-semibold text-slate-800 dark:text-slate-100">
+                        {item.itemType}
+                      </p>
+                      <div className="mt-1.5 grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400">
+                            {t('qtyLabel', { unit: item.unit })}
+                          </label>
+                          <input
+                            type="number"
+                            step={item.unit === 'kg' ? 'any' : '1'}
+                            min="0.1"
+                            value={item.quantity}
+                            onChange={(e) =>
+                              updateItemLine(idx, {
+                                quantity: Math.max(0, parseFloat(e.target.value) || 0),
+                              })
+                            }
+                            className="mt-0.5 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400">
+                            {t('unitRateLabel')}
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={item.unitRate}
+                            onChange={(e) =>
+                              updateItemLine(idx, {
+                                unitRate: Math.max(0, parseFloat(e.target.value) || 0),
+                              })
+                            }
+                            className="mt-0.5 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs text-slate-900 tabular-nums dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100"
+                          />
+                        </div>
+                        <div className="flex flex-col justify-end text-right">
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {t('colTotal')}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
+                            {formatMoney(item.lineTotal, booking.currency)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-baseline justify-between border-t border-[#0A7EA4]/20 pt-2 text-xs">
+                  <span className="font-bold text-[#0B3C5D] dark:text-slate-100">
+                    {t('confirmedDueLabel')} ({booking.currency})
+                  </span>
+                  <div className="text-right">
+                    <p className="font-mono text-base font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
+                      {formatMoney(totals.totalAmount, booking.currency)}
+                    </p>
+                    <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                      ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <div>
+              <label htmlFor="upd-loc" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {t('locationLabel')}
+              </label>
+              <input
+                id="upd-loc"
+                type="text"
+                value={statusLocation}
+                onChange={(e) => setStatusLocation(e.target.value)}
+                className={fieldCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="upd-note" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {t('statusNoteOptional')}
+              </label>
+              <input
+                id="upd-note"
+                type="text"
+                value={statusNote}
+                onChange={(e) => setStatusNote(e.target.value)}
+                placeholder={t('statusNotePlaceholder')}
+                className={fieldCls}
+              />
+            </div>
+            <button
+              type="submit"
+              className={`pressable min-h-[46px] w-full rounded-xl text-sm font-bold text-white ${
+                needsScaleConfirm
+                  ? 'bg-[#F26430] hover:bg-[#DC501F]'
+                  : 'bg-[#0B3C5D] hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]'
+              }`}
+            >
+              {needsScaleConfirm ? t('confirmPriceAndSaveBtn') : t('saveStatus')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </ModalPortal>
+  );
+}
+
 function TripEditorModal({
   trip,
+  isNew,
+  existingTrips,
   facilities,
   onClose,
   onSave,
 }: {
   trip: ShipmentTrip;
+  isNew: boolean;
+  existingTrips: ShipmentTrip[];
   facilities: Facility[];
   onClose: () => void;
   onSave: (trip: ShipmentTrip) => void;
 }) {
   const { t, tripStatusLabel } = useI18n();
   const [draft, setDraft] = useState<ShipmentTrip>(trip);
+
+  const selectedFacility = facilities.find((f) => f.id === draft.facilityId);
 
   const updateRate = (index: number, patch: Partial<RateCardItem>) => {
     setDraft((prev) => ({
@@ -1825,6 +2189,32 @@ function TripEditorModal({
     setDraft((prev) => ({
       ...prev,
       rateCard: prev.rateCard.length > 1 ? prev.rateCard.filter((_, i) => i !== index) : prev.rateCard,
+    }));
+  };
+
+  const handleFacilityChange = (facilityId: string) => {
+    const fac = facilities.find((f) => f.id === facilityId);
+    setDraft((prev) => ({
+      ...prev,
+      facilityId,
+      originCity: fac?.city || prev.originCity,
+      tripCode: isNew
+        ? generateUniqueTripCode(fac, prev.departureDate, existingTrips, prev.id)
+        : prev.tripCode,
+    }));
+  };
+
+  const handleDepartureDateChange = (dateStr: string) => {
+    if (!dateStr) return;
+    const departureIso = `${dateStr}T06:00:00Z`;
+    const fac = facilities.find((f) => f.id === draft.facilityId);
+    setDraft((prev) => ({
+      ...prev,
+      departureDate: departureIso,
+      cutoffDate: isNew ? computeDefaultCutoffDate(departureIso) : prev.cutoffDate,
+      tripCode: isNew
+        ? generateUniqueTripCode(fac, departureIso, existingTrips, prev.id)
+        : prev.tripCode,
     }));
   };
 
@@ -1856,7 +2246,7 @@ function TripEditorModal({
         >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            {trip.tripCode ? `${t('editTripPrefix')} ${trip.tripCode}` : t('newShipmentTrip')}
+            {isNew ? t('newShipmentTrip') : `${t('editTripPrefix')} ${draft.tripCode}`}
           </h2>
           <button
             type="button"
@@ -1868,29 +2258,28 @@ function TripEditorModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        {/* Auto-generated unique Trip ID banner */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0A7EA4]/20 bg-[#E9F5FA]/70 px-3.5 py-2.5 dark:border-sky-300/20 dark:bg-[#091A2A]">
           <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('tripCodeLabel')}</label>
-            <input
-              required
-              value={draft.tripCode}
-              onChange={(e) => setDraft({ ...draft, tripCode: e.target.value })}
-              placeholder="e.g. SIN-2701B"
-              className={`${fieldCls} font-mono`}
-            />
+            <p className="text-[11px] font-semibold text-[#0A7EA4] dark:text-sky-300">
+              {t('tripCodeAutoLabel')}
+            </p>
+            <p className="mt-0.5 flex items-center gap-2 font-mono text-base font-extrabold text-[#0B3C5D] tabular-nums dark:text-white">
+              <CountryFlag region={selectedFacility?.region} className="h-3.5 w-5" />
+              {draft.tripCode}
+            </p>
           </div>
+          <span className="font-mono text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+            {isNew ? t('tripCodeFormatHint') : t('tripCodeLockedHint')}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('facilityLabel')}</label>
             <select
               value={draft.facilityId}
-              onChange={(e) => {
-                const fac = facilities.find((f) => f.id === e.target.value);
-                setDraft({
-                  ...draft,
-                  facilityId: e.target.value,
-                  originCity: fac?.city || draft.originCity,
-                });
-              }}
+              onChange={(e) => handleFacilityChange(e.target.value)}
               className={fieldCls}
             >
               {facilities.map((f) => (
@@ -1899,41 +2288,6 @@ function TripEditorModal({
                 </option>
               ))}
             </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('departureDateLabel')}</label>
-            <input
-              type="date"
-              required
-              value={draft.departureDate.slice(0, 10)}
-              onChange={(e) =>
-                setDraft({ ...draft, departureDate: `${e.target.value}T06:00:00Z` })
-              }
-              className={`${fieldCls} font-mono`}
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('estDurationLabel')}</label>
-            <input
-              value={draft.estimatedDurationDays}
-              onChange={(e) => setDraft({ ...draft, estimatedDurationDays: e.target.value })}
-              placeholder="e.g. 2–3 days"
-              className={fieldCls}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('airlineLabel')}</label>
-            <input
-              value={draft.airline}
-              onChange={(e) => setDraft({ ...draft, airline: e.target.value })}
-              className={fieldCls}
-            />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('colStatus')}</label>
@@ -1948,6 +2302,41 @@ function TripEditorModal({
               <option value="arrived">{tripStatusLabel('arrived')}</option>
             </select>
           </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('departureDateLabel')}</label>
+            <input
+              type="date"
+              required
+              value={draft.departureDate.slice(0, 10)}
+              onChange={(e) => handleDepartureDateChange(e.target.value)}
+              className={`${fieldCls} font-mono`}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('cargoCutoff')}</label>
+            <input
+              type="date"
+              required
+              value={draft.cutoffDate.slice(0, 10)}
+              onChange={(e) =>
+                setDraft({ ...draft, cutoffDate: `${e.target.value}T12:00:00Z` })
+              }
+              className={`${fieldCls} font-mono`}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('estDurationLabel')}</label>
+          <input
+            value={draft.estimatedDurationDays}
+            onChange={(e) => setDraft({ ...draft, estimatedDurationDays: e.target.value })}
+            placeholder="e.g. 2–3 days"
+            className={fieldCls}
+          />
         </div>
 
         {/* Rate card items */}

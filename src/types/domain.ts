@@ -41,6 +41,7 @@ export interface Facility {
   viber: string;
   whatsapp: string;
   operatingHours: string;
+  addressFormatTips?: string;
 }
 
 export interface ShipmentTrip {
@@ -52,7 +53,6 @@ export interface ShipmentTrip {
   departureDate: string; // ISO date string YYYY-MM-DDTHH:mm:ssZ
   cutoffDate: string;
   estimatedDurationDays: string;
-  airline: string;
   status: TripStatus;
   departedAt?: string;
   rateCard: RateCardItem[];
@@ -92,6 +92,10 @@ export interface PackageBooking {
   handlingFee: number;
   totalAmount: number;
   totalMmkSnapshot: number;
+  pricingConfirmed: boolean;
+  confirmedWeightKg?: number;
+  confirmedAt?: string;
+  confirmedBy?: string;
   status: PackageStatus;
   createdAt: string;
   updatedAt: string;
