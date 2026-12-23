@@ -1475,11 +1475,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           onSave={async (fac) => {
             const res = await saveFacility(fac);
             if (!res.ok) {
-              showToast(res.error || 'Could not save facility.');
-              return;
+              return { ok: false, error: res.error || 'Could not save facility.' };
             }
             setEditingFacility(null);
             showToast(`Saved facility ${fac.name}.`);
+            return { ok: true };
           }}
         />
       )}
@@ -1495,11 +1495,11 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           onSave={async (trip) => {
             const res = await saveTrip(trip);
             if (!res.ok) {
-              showToast(res.error || 'Could not save trip.');
-              return;
+              return { ok: false, error: res.error || 'Could not save trip.' };
             }
             setEditingTrip(null);
             showToast(`Saved trip ${trip.tripCode}.`);
+            return { ok: true };
           }}
         />
       )}
@@ -1539,8 +1539,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
               pricingConfirmation,
             );
             if (!res.ok) {
-              showToast(res.error || 'Could not update package status.');
-              return;
+              return { ok: false, error: res.error || 'Could not update package status.' };
             }
             showToast(
               pricingConfirmation?.pricingConfirmed
@@ -1554,6 +1553,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 : `${statusUpdateTarget.trackingCode} updated to ${packageStatusLabel(nextStatus)}.`,
             );
             setStatusUpdateTarget(null);
+            return { ok: true };
           }}
         />
       )}
@@ -1618,15 +1618,46 @@ function FacilityEditorModal({
 }: {
   facility: Facility;
   onClose: () => void;
-  onSave: (fac: Facility) => void;
+  onSave: (fac: Facility) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState<Facility>(facility);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.name.trim() || !draft.code.trim()) return;
-    onSave(draft);
+    if (saving) return;
+    setError(null);
+    if (draft.code.trim().length < 2) {
+      setError('Facility code must be at least 2 characters.');
+      return;
+    }
+    if (draft.name.trim().length < 2) {
+      setError('Facility name must be at least 2 characters.');
+      return;
+    }
+    if (!draft.city.trim() || !draft.country.trim()) {
+      setError('City and country are required.');
+      return;
+    }
+    if (!Number.isFinite(draft.mmkFxRate) || draft.mmkFxRate <= 0) {
+      setError('MMK FX rate must be greater than 0.');
+      return;
+    }
+    if (draft.facilityAddress.trim().length < 4) {
+      setError('Facility address must be at least 4 characters.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await onSave(draft);
+      if (!res.ok) {
+        setError(res.error || 'Could not save facility.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const fieldCls =
@@ -1638,12 +1669,10 @@ function FacilityEditorModal({
         className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
-        onClick={onClose}
       >
         <form
           onSubmit={handleSubmit}
           className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
-          onClick={(e) => e.stopPropagation()}
         >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -1651,9 +1680,10 @@ function FacilityEditorModal({
           </h2>
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
             aria-label="Close facility editor"
-            className="p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+            className="p-1.5 text-slate-500 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:text-white"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -1830,19 +1860,29 @@ function FacilityEditorModal({
             />
           </div>
         </div>
+        {error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-300"
+          >
+            {error}
+          </p>
+        )}
         <div className="flex gap-2 pt-2">
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
-            className="min-h-[42px] flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+            className="min-h-[42px] flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
           >
             {t('cancel')}
           </button>
           <button
             type="submit"
-            className="min-h-[42px] flex-1 rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+            disabled={saving}
+            className="min-h-[42px] flex-1 rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] disabled:opacity-60 dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
           >
-            {t('saveFacility')}
+            {saving ? 'Saving…' : t('saveFacility')}
           </button>
         </div>
         </form>
@@ -1867,9 +1907,11 @@ function StatusUpdateModal({
     location: string,
     note: string,
     pricingConfirmation?: StatusPricingConfirmation,
-  ) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const { t, packageStatusLabel } = useI18n();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [statusValue, setStatusValue] = useState<PackageStatus>(
     booking.status === 'booked' ? 'received' : booking.status,
   );
@@ -1917,31 +1959,41 @@ function StatusUpdateModal({
     );
   };
 
-  const handleConfirm = (e: React.FormEvent) => {
+  const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setError(null);
     const parsedWeight = parseFloat(weightInput);
     const confirmedWeightKg =
       Number.isFinite(parsedWeight) && parsedWeight > 0
         ? parsedWeight
         : calculateTotalWeightKg(items) || undefined;
 
-    if (needsScaleConfirm) {
-      const autoNote =
-        statusNote.trim() ||
-        `Weighed${confirmedWeightKg ? ` (${confirmedWeightKg} kg)` : ''} and final due confirmed at ${formatMoney(totals.totalAmount, booking.currency)}.`;
-      onSave(statusValue, statusLocation, autoNote, {
-        items,
-        subtotal: totals.subtotal,
-        handlingFee: totals.handlingFee,
-        totalAmount: totals.totalAmount,
-        totalMmkSnapshot: totals.totalMmkSnapshot,
-        pricingConfirmed: true,
-        confirmedWeightKg,
-      });
-      return;
+    setSaving(true);
+    try {
+      let res: { ok: boolean; error?: string };
+      if (needsScaleConfirm) {
+        const autoNote =
+          statusNote.trim() ||
+          `Weighed${confirmedWeightKg ? ` (${confirmedWeightKg} kg)` : ''} and final due confirmed at ${formatMoney(totals.totalAmount, booking.currency)}.`;
+        res = await onSave(statusValue, statusLocation, autoNote, {
+          items,
+          subtotal: totals.subtotal,
+          handlingFee: totals.handlingFee,
+          totalAmount: totals.totalAmount,
+          totalMmkSnapshot: totals.totalMmkSnapshot,
+          pricingConfirmed: true,
+          confirmedWeightKg,
+        });
+      } else {
+        res = await onSave(statusValue, statusLocation, statusNote);
+      }
+      if (!res.ok) {
+        setError(res.error || 'Could not update package status.');
+      }
+    } finally {
+      setSaving(false);
     }
-
-    onSave(statusValue, statusLocation, statusNote);
   };
 
   const fieldCls =
@@ -1953,12 +2005,10 @@ function StatusUpdateModal({
         className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
-        onClick={onClose}
       >
         <form
           onSubmit={handleConfirm}
           className="animate-sheet-up pb-safe max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
-          onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -1972,9 +2022,10 @@ function StatusUpdateModal({
             </div>
             <button
               type="button"
+              disabled={saving}
               onClick={onClose}
               aria-label="Close status update dialog"
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-white/10"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-white/10"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -2127,15 +2178,24 @@ function StatusUpdateModal({
                 className={fieldCls}
               />
             </div>
+            {error && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-300"
+              >
+                {error}
+              </p>
+            )}
             <button
               type="submit"
-              className={`pressable min-h-[46px] w-full rounded-xl text-sm font-bold text-white ${
+              disabled={saving}
+              className={`pressable min-h-[46px] w-full rounded-xl text-sm font-bold text-white disabled:opacity-60 ${
                 needsScaleConfirm
                   ? 'bg-[#F26430] hover:bg-[#DC501F]'
                   : 'bg-[#0B3C5D] hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]'
               }`}
             >
-              {needsScaleConfirm ? t('confirmPriceAndSaveBtn') : t('saveStatus')}
+              {saving ? 'Saving…' : needsScaleConfirm ? t('confirmPriceAndSaveBtn') : t('saveStatus')}
             </button>
           </div>
         </form>
@@ -2157,10 +2217,12 @@ function TripEditorModal({
   existingTrips: ShipmentTrip[];
   facilities: Facility[];
   onClose: () => void;
-  onSave: (trip: ShipmentTrip) => void;
+  onSave: (trip: ShipmentTrip) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const { t, tripStatusLabel } = useI18n();
   const [draft, setDraft] = useState<ShipmentTrip>(trip);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const selectedFacility = facilities.find((f) => f.id === draft.facilityId);
 
@@ -2214,14 +2276,31 @@ function TripEditorModal({
     }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.tripCode.trim() || !draft.facilityId) return;
+    if (saving) return;
+    setError(null);
+    if (!draft.facilityId) {
+      setError('Please select a facility hub first (create a hub under Facilities if none exist).');
+      return;
+    }
+    if (!draft.tripCode.trim() || draft.tripCode.trim().length < 4) {
+      setError('Trip code must be at least 4 characters.');
+      return;
+    }
     const fac = facilities.find((f) => f.id === draft.facilityId);
-    onSave({
-      ...draft,
-      originCity: draft.originCity.trim() || fac?.city || 'Origin',
-    });
+    setSaving(true);
+    try {
+      const res = await onSave({
+        ...draft,
+        originCity: draft.originCity.trim() || fac?.city || 'Origin',
+      });
+      if (!res.ok) {
+        setError(res.error || 'Could not save trip.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const fieldCls =
@@ -2233,12 +2312,10 @@ function TripEditorModal({
         className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
-        onClick={onClose}
       >
         <form
           onSubmit={handleSubmit}
           className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-xl space-y-3 overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
-          onClick={(e) => e.stopPropagation()}
         >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -2246,9 +2323,10 @@ function TripEditorModal({
           </h2>
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
             aria-label="Close trip editor"
-            className="p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+            className="p-1.5 text-slate-500 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:text-white"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -2317,9 +2395,10 @@ function TripEditorModal({
               type="date"
               required
               value={draft.cutoffDate.slice(0, 10)}
-              onChange={(e) =>
-                setDraft({ ...draft, cutoffDate: `${e.target.value}T12:00:00Z` })
-              }
+              onChange={(e) => {
+                if (!e.target.value) return;
+                setDraft({ ...draft, cutoffDate: `${e.target.value}T12:00:00Z` });
+              }}
               className={`${fieldCls} font-mono`}
             />
           </div>
@@ -2385,19 +2464,29 @@ function TripEditorModal({
           </div>
         </div>
 
+        {error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-300"
+          >
+            {error}
+          </p>
+        )}
         <div className="flex gap-2 pt-2">
           <button
             type="button"
+            disabled={saving}
             onClick={onClose}
-            className="min-h-[42px] flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
+            className="min-h-[42px] flex-1 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-sky-300/20 dark:text-slate-200 dark:hover:bg-white/10"
           >
             {t('cancel')}
           </button>
           <button
             type="submit"
-            className="min-h-[42px] flex-1 rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+            disabled={saving}
+            className="min-h-[42px] flex-1 rounded-xl bg-[#0B3C5D] text-sm font-semibold text-white hover:bg-[#072942] disabled:opacity-60 dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
           >
-            {t('saveTrip')}
+            {saving ? 'Saving…' : t('saveTrip')}
           </button>
         </div>
         </form>

@@ -657,10 +657,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveFacility = useCallback(
     async (facility: Facility): Promise<AuthResult> => {
       try {
-        await upsertFacilityDoc(facility);
+        const safeFxRate =
+          Number.isFinite(facility.mmkFxRate) && facility.mmkFxRate > 0
+            ? facility.mmkFxRate
+            : 1;
+        await upsertFacilityDoc({ ...facility, mmkFxRate: safeFxRate });
         const nextFx = {
           ...settings.customFxToMmk,
-          [facility.currency]: facility.mmkFxRate,
+          [facility.currency]: safeFxRate,
         };
         await saveGlobalFxDoc(nextFx);
         return { ok: true };

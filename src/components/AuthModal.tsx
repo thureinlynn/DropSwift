@@ -74,11 +74,9 @@ export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
-        onClick={onClose}
       >
         <div
           className="animate-sheet-up pb-safe max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl sm:p-6"
-          onClick={(e) => e.stopPropagation()}
         >
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-700 sm:hidden" aria-hidden="true" />
           <div className="flex items-start justify-between gap-3">

@@ -189,11 +189,9 @@ export function BookingItemsEditorModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="booking-items-editor-title"
-        onClick={onClose}
       >
         <div
           className="animate-sheet-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-2xl"
-          onClick={(e) => e.stopPropagation()}
         >
           <div className="shrink-0 border-b border-slate-100 px-5 py-4 dark:border-sky-300/10">
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-600 sm:hidden" aria-hidden="true" />
