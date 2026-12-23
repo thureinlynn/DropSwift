@@ -21,14 +21,12 @@ export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   if (!isOpen) return null;
 
   const resetMessages = () => {
     setError(null);
-    setNotice(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -44,19 +42,10 @@ export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps
         setError(result.error || 'Authentication failed.');
         return;
       }
-      if (result.needsVerification) {
-        setNotice(
-          mode === 'signup'
-            ? 'Account created! Please check your email inbox and click the verification link before booking.'
-            : 'Please verify your email address (check your inbox) to unlock bookings and profile updates.',
-        );
-      }
       setName('');
       setPassword('');
       onSuccess?.();
-      if (!result.needsVerification) {
-        onClose();
-      }
+      onClose();
     } finally {
       setSubmitting(false);
     }
@@ -256,19 +245,6 @@ export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps
               <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-800/40 dark:bg-red-950/50 dark:text-red-300">
                 {error}
               </p>
-            )}
-
-            {notice && (
-              <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-600/40 dark:bg-amber-950/40 dark:text-amber-200">
-                <p>{notice}</p>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="font-bold text-[#0B3C5D] underline underline-offset-2 dark:text-sky-300"
-                >
-                  Continue
-                </button>
-              </div>
             )}
 
             <button

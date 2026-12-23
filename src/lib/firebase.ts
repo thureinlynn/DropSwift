@@ -8,7 +8,16 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 
-export const BOOTSTRAP_ADMIN_EMAIL = 'netcross.mm@gmail.com';
+export const BOOTSTRAP_ADMIN_EMAILS = [
+  'netcross.mm@gmail.com',
+  'thureinlynn.mm@gmail.com',
+] as const;
+
+export function isBootstrapAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return BOOTSTRAP_ADMIN_EMAILS.some((adminEmail) => adminEmail.toLowerCase() === normalized);
+}
 
 const rawDatabaseId = (
   import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined
@@ -157,7 +166,7 @@ export function getFirebaseErrorMessage(error: unknown, fallback = 'Something we
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     case 'permission-denied':
-      return 'Permission denied by Firestore rules. Ensure your account is signed in and verified.';
+      return 'Permission denied by Firestore rules. Ensure you are signed in and that the latest Firestore rules are published.';
     default: {
       if (error instanceof Error && error.message) {
         if (error.message.includes('the client is offline')) {

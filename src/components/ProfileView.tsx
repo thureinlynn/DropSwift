@@ -28,12 +28,9 @@ export function ProfileView({
 }: ProfileViewProps) {
   const {
     currentUser,
-    emailVerified,
     state,
     facilitiesById,
     updateCurrentProfile,
-    resendVerificationEmail,
-    refreshAuthVerification,
     changePassword,
     signOut,
   } = useApp();
@@ -46,7 +43,6 @@ export function ProfileView({
   const [city, setCity] = useState(currentUser?.city || 'Yangon');
   const [savedFeedback, setSavedFeedback] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const [receiptBooking, setReceiptBooking] = useState<PackageBooking | null>(null);
 
   // Change password state (strictly for email sign-up users)
@@ -200,46 +196,6 @@ export function ProfileView({
         </div>
 
         <div className="space-y-4 lg:col-span-7">
-          {!emailVerified && (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-600/35 dark:bg-amber-950/40 dark:text-amber-200">
-              <p className="font-bold">Verify your email address</p>
-              <p className="mt-0.5 text-amber-800 dark:text-amber-300">
-                Please open the verification link sent to <span className="font-mono">{currentUser.email}</span> to enable bookings and cloud profile saves.
-              </p>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await refreshAuthVerification();
-                    setVerifyMsg(
-                      res.ok && !res.needsVerification
-                        ? 'Email verified! Your account is now synced.'
-                        : res.error || 'Still not verified yet. Check your inbox and try again.',
-                    );
-                  }}
-                  className="pressable rounded-lg bg-[#0B3C5D] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4]"
-                >
-                  I verified — refresh
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await resendVerificationEmail();
-                    setVerifyMsg(
-                      res.ok
-                        ? 'Verification email sent.'
-                        : res.error || 'Could not resend email.',
-                    );
-                  }}
-                  className="pressable rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-transparent dark:text-amber-200"
-                >
-                  Resend email
-                </button>
-              </div>
-              {verifyMsg && <p className="mt-2 font-semibold">{verifyMsg}</p>}
-            </div>
-          )}
-
           {/* Account Details Form */}
           <form
             onSubmit={handleSaveProfile}

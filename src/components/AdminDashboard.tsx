@@ -81,10 +81,6 @@ function AdminConsoleLogin({ onExit }: { onExit: () => void }) {
         setError(result.error || t('errInvalidCredentials'));
         return;
       }
-      if (result.needsVerification) {
-        setError('Please verify your email address before accessing the Admin Console.');
-        return;
-      }
       if (result.user?.role !== 'admin') {
         await signOut();
         setError(t('errNotAdmin'));
@@ -1417,7 +1413,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                   </div>
                   <ol className="mt-3 space-y-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                     <li>
-                      <span className="font-bold text-[#0B3C5D] dark:text-sky-300">1.</span> Ask your teammate to sign in once with Google (or a verified email) on DropSwift.
+                      <span className="font-bold text-[#0B3C5D] dark:text-sky-300">1.</span> Ask your teammate to sign in once with Google (or email) on DropSwift.
                     </li>
                     <li>
                       <span className="font-bold text-[#0B3C5D] dark:text-sky-300">2.</span> Find their account in the <span className="font-semibold">User Accounts</span> section.

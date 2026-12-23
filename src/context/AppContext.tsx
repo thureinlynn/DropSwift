@@ -4,7 +4,6 @@ import {
   EmailAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -31,9 +30,9 @@ import {
 import { DEFAULT_FX_TO_MMK } from '../utils/currency';
 import {
   auth,
-  BOOTSTRAP_ADMIN_EMAIL,
   getFirebaseErrorMessage,
   googleProvider,
+  isBootstrapAdminEmail,
 } from '../lib/firebase';
 import type {
   AppDataState,
@@ -303,8 +302,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           passwordHash: '',
           phone: fbUser.phoneNumber || '',
           role:
-            fbUser.emailVerified &&
-            fallbackEmail === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
+            fbUser.emailVerified && isBootstrapAdminEmail(fallbackEmail)
               ? 'admin'
               : 'user',
           authProvider: provider,
@@ -322,9 +320,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Subscribe to bookings once signed in & verified
+  // Subscribe to bookings once signed in
   useEffect(() => {
-    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !currentUser) {
+    if (!authReady || !firebaseUser || !currentUser) {
       setBookings([]);
       return;
     }
@@ -341,7 +339,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Subscribe to all users when signed in as admin
   useEffect(() => {
-    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !isAdmin) {
+    if (!authReady || !firebaseUser || !isAdmin) {
       setAllUsers([]);
       return;
     }
@@ -399,7 +397,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return {
           ok: true,
           user: profile,
-          needsVerification: !cred.user.emailVerified,
         };
       } catch (err) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Invalid email or password.') };
@@ -421,11 +418,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const cred = await createUserWithEmailAndPassword(auth, normalized, password);
         await updateProfile(cred.user, { displayName: cleanName });
-        try {
-          await sendEmailVerification(cred.user);
-        } catch (verifyErr) {
-          console.warn('Could not send verification email:', verifyErr);
-        }
         const profile = await fetchOrCreateUserProfile({
           uid: cred.user.uid,
           email: normalized,
@@ -439,7 +431,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return {
           ok: true,
           user: { ...profile, phone: phone.trim() },
-          needsVerification: !cred.user.emailVerified,
         };
       } catch (err) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not create account.') };
@@ -468,13 +459,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resendVerificationEmail = useCallback(async (): Promise<AuthResult> => {
-    if (!auth.currentUser) return { ok: false, error: 'Sign in first.' };
-    try {
-      await sendEmailVerification(auth.currentUser);
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: getFirebaseErrorMessage(err, 'Could not send verification email.') };
-    }
+    return { ok: true };
   }, []);
 
   const refreshAuthVerification = useCallback(async (): Promise<AuthResult> => {
@@ -525,9 +510,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }): Promise<AuthResult> => {
       if (!currentUser || !firebaseUser) {
         return { ok: false, error: 'Please sign in first.' };
-      }
-      if (!firebaseUser.emailVerified) {
-        return { ok: false, error: 'Please verify your email address before saving changes.' };
       }
       try {
         await updateUserProfileDoc(currentUser.id, patch);
@@ -612,12 +594,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (input: CreateBookingInput): Promise<BookingCreateResult> => {
       if (!currentUser || !firebaseUser) {
         return { ok: false, error: 'Please sign in before booking.' };
-      }
-      if (!firebaseUser.emailVerified) {
-        return {
-          ok: false,
-          error: 'Please verify your email address (check your inbox) before creating a booking.',
-        };
       }
       const trip = trips.find((t) => t.id === input.tripId);
       if (!trip || trip.status === 'departed' || trip.status === 'arrived') {

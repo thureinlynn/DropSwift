@@ -17,9 +17,9 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
-  BOOTSTRAP_ADMIN_EMAIL,
   db,
   handleFirestoreError,
+  isBootstrapAdminEmail,
   OperationType,
 } from '../lib/firebase';
 import { createSeedState } from './seed';
@@ -308,6 +308,8 @@ export async function isUidAdminInFirestore(uid: string): Promise<boolean> {
   }
 }
 
+const inFlightProfileRequests = new Map<string, Promise<UserAccount>>();
+
 export async function fetchOrCreateUserProfile(params: {
   uid: string;
   email: string;
@@ -317,25 +319,97 @@ export async function fetchOrCreateUserProfile(params: {
   provider: 'google' | 'email';
 }): Promise<UserAccount> {
   const uid = sanitizeId(params.uid);
-  const email = params.email.trim().toLowerCase();
-  const isBootstrap =
-    params.emailVerified && email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+  const existingReq = inFlightProfileRequests.get(uid);
+  if (existingReq) return existingReq;
 
-  const userRef = doc(db, 'users', uid);
-  let snap;
-  try {
-    snap = await getDoc(userRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `users/${uid}`);
-  }
+  const task = (async (): Promise<UserAccount> => {
+    const email = params.email.trim().toLowerCase();
+    const isBootstrap = params.emailVerified && isBootstrapAdminEmail(email);
 
-  if (snap.exists()) {
-    const existing = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
-    const adminDocExists = await isUidAdminInFirestore(uid);
-    const effectiveRole: UserRole =
-      isBootstrap || adminDocExists || existing.role === 'admin' ? 'admin' : 'user';
+    const userRef = doc(db, 'users', uid);
+    let snap;
+    try {
+      snap = await getDoc(userRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+    }
 
-    if (isBootstrap && !adminDocExists) {
+    if (snap.exists()) {
+      const existing = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
+      const adminDocExists = await isUidAdminInFirestore(uid);
+      const effectiveRole: UserRole =
+        isBootstrap || adminDocExists || existing.role === 'admin' ? 'admin' : 'user';
+
+      if (isBootstrap && existing.role !== 'admin') {
+        try {
+          await updateDoc(userRef, {
+            role: 'admin',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          console.warn('Could not promote bootstrap admin user doc:', error);
+        }
+      }
+
+      if (isBootstrap && !adminDocExists) {
+        try {
+          await setDoc(doc(db, 'admins', uid), {
+            uid,
+            email,
+            grantedBy: uid,
+            createdAt: serverTimestamp(),
+          });
+        } catch (error) {
+          console.warn('Could not auto-create bootstrap admin doc:', error);
+        }
+      }
+      return { ...existing, role: effectiveRole };
+    }
+
+    const fallbackName =
+      (params.displayName || email.split('@')[0] || 'Member').trim().slice(0, 120);
+    const avatarSeed = generateRandomAvatarSeed(fallbackName);
+    const role: UserRole = isBootstrap ? 'admin' : 'user';
+
+    const newUserLocal: UserAccount = {
+      id: uid,
+      name: fallbackName,
+      email,
+      passwordHash: '',
+      phone: (params.phoneNumber || '').trim().slice(0, 40),
+      gender: 'other',
+      country: 'Myanmar',
+      city: 'Yangon',
+      role,
+      authProvider: params.provider,
+      avatarSeed,
+      avatarPresetIndex: getDeterministicAvatarIndex(avatarSeed),
+      createdAt: new Date().toISOString(),
+    };
+
+    const payload = stripUndefined({
+      id: uid,
+      name: newUserLocal.name,
+      email: newUserLocal.email,
+      phone: newUserLocal.phone,
+      gender: newUserLocal.gender,
+      country: newUserLocal.country,
+      city: newUserLocal.city,
+      role: newUserLocal.role,
+      authProvider: newUserLocal.authProvider,
+      avatarSeed: newUserLocal.avatarSeed,
+      avatarPresetIndex: newUserLocal.avatarPresetIndex,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      await setDoc(userRef, payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+    }
+
+    if (isBootstrap) {
       try {
         await setDoc(doc(db, 'admins', uid), {
           uid,
@@ -347,71 +421,16 @@ export async function fetchOrCreateUserProfile(params: {
         console.warn('Could not auto-create bootstrap admin doc:', error);
       }
     }
-    return { ...existing, role: effectiveRole };
-  }
 
-  const fallbackName =
-    (params.displayName || email.split('@')[0] || 'Member').trim().slice(0, 120);
-  const avatarSeed = generateRandomAvatarSeed(fallbackName);
-  const role: UserRole = isBootstrap ? 'admin' : 'user';
-
-  const newUserLocal: UserAccount = {
-    id: uid,
-    name: fallbackName,
-    email,
-    passwordHash: '',
-    phone: (params.phoneNumber || '').trim().slice(0, 40),
-    gender: 'other',
-    country: 'Myanmar',
-    city: 'Yangon',
-    role,
-    authProvider: params.provider,
-    avatarSeed,
-    avatarPresetIndex: getDeterministicAvatarIndex(avatarSeed),
-    createdAt: new Date().toISOString(),
-  };
-
-  // firestore.rules requires isVerified() for creating /users/{uid}.
-  if (!params.emailVerified) {
     return newUserLocal;
-  }
+  })();
 
-  const payload = stripUndefined({
-    id: uid,
-    name: newUserLocal.name,
-    email: newUserLocal.email,
-    phone: newUserLocal.phone,
-    gender: newUserLocal.gender,
-    country: newUserLocal.country,
-    city: newUserLocal.city,
-    role: newUserLocal.role,
-    authProvider: newUserLocal.authProvider,
-    avatarSeed: newUserLocal.avatarSeed,
-    avatarPresetIndex: newUserLocal.avatarPresetIndex,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
+  inFlightProfileRequests.set(uid, task);
   try {
-    await setDoc(userRef, payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+    return await task;
+  } finally {
+    inFlightProfileRequests.delete(uid);
   }
-
-  if (isBootstrap) {
-    try {
-      await setDoc(doc(db, 'admins', uid), {
-        uid,
-        email,
-        grantedBy: uid,
-        createdAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `admins/${uid}`);
-    }
-  }
-
-  return newUserLocal;
 }
 
 export async function updateUserProfileDoc(
