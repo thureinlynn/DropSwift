@@ -44,6 +44,38 @@ const TEST_FACILITIES: Facility[] = [
     whatsapp: '+65 8555 0101',
     operatingHours: 'Mon-Sat 9:00-18:00',
   },
+  {
+    id: 'fac-jp',
+    code: 'JP-HUB',
+    region: 'JP',
+    name: 'Tokyo Narita Hub',
+    city: 'Tokyo',
+    country: 'Japan',
+    currency: 'JPY',
+    mmkFxRate: 29.5,
+    facilityAddress: '1-2-3 Narita Cargo, Chiba 282-0004',
+    pickupAddress: 'Yangon Main Desk, Bahan',
+    phone: '+81 3 5555 0102',
+    viber: '+95 9 555 0102',
+    whatsapp: '+81 90 5555 0102',
+    operatingHours: 'Mon-Sat 9:00-18:00',
+  },
+  {
+    id: 'fac-kr',
+    code: 'KR-HUB',
+    region: 'KR',
+    name: 'Seoul Incheon Hub',
+    city: 'Seoul',
+    country: 'Korea',
+    currency: 'KRW',
+    mmkFxRate: 3.15,
+    facilityAddress: '78 Incheon Airport Blvd, KR',
+    pickupAddress: 'Yangon Main Desk, Bahan',
+    phone: '+82 2 555 0103',
+    viber: '+95 9 555 0103',
+    whatsapp: '+82 10 555 0103',
+    operatingHours: 'Mon-Sat 9:00-18:00',
+  },
 ];
 
 const futureIso = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
@@ -89,6 +121,36 @@ const TEST_TRIPS: ShipmentTrip[] = [
     estimatedDurationDays: '2–4 days',
     status: 'departed',
     rateCard: [{ id: 'r-th-old', itemType: 'General Cargo', unit: 'kg', rate: 140 }],
+  },
+  {
+    id: 'trip-jp-soon',
+    tripCode: 'JPN-270105-01',
+    facilityId: 'fac-jp',
+    originCity: 'Tokyo',
+    destinationCity: 'Myanmar',
+    departureDate: futureIso(5),
+    cutoffDate: futureIso(4),
+    estimatedDurationDays: '3–5 days',
+    status: 'scheduled',
+    rateCard: [
+      { id: 'r-jp-gen', itemType: 'General Cargo', unit: 'kg', rate: 1800 },
+      { id: 'r-jp-cos', itemType: 'Cosmetics', unit: 'kg', rate: 2400 },
+    ],
+  },
+  {
+    id: 'trip-kr-soon',
+    tripCode: 'KOR-270108-01',
+    facilityId: 'fac-kr',
+    originCity: 'Seoul',
+    destinationCity: 'Myanmar',
+    departureDate: futureIso(9),
+    cutoffDate: futureIso(8),
+    estimatedDurationDays: '3–5 days',
+    status: 'scheduled',
+    rateCard: [
+      { id: 'r-kr-gen', itemType: 'General Cargo', unit: 'kg', rate: 15000 },
+      { id: 'r-kr-cos', itemType: 'Cosmetics', unit: 'kg', rate: 22000 },
+    ],
   },
 ];
 
@@ -185,10 +247,12 @@ test('get_upcoming_trips sorts by nearest departure and excludes departed trips'
   const card = res.actionCards[0];
   assert.equal(card.type, 'trips');
   if (card.type === 'trips') {
-    assert.equal(card.trips.length, 2);
+    assert.equal(card.trips.length, 4);
     assert.equal(card.trips[0].tripCode, 'THA-270102-01');
     assert.equal(card.trips[0].status, 'boarding');
-    assert.equal(card.trips[1].tripCode, 'SGN-270110-01');
+    assert.equal(card.trips[1].tripCode, 'JPN-270105-01');
+    assert.equal(card.trips[2].tripCode, 'KOR-270108-01');
+    assert.equal(card.trips[3].tripCode, 'SGN-270110-01');
   }
 });
 
@@ -340,4 +404,200 @@ test('applyBookingDraftUpdates adds and updates items with accurate line totals'
 test('detectToolStatusLabel provides contextual English and Burmese status labels', () => {
   assert.equal(detectToolStatusLabel('Show upcoming trips', 'en'), 'Checking upcoming trips...');
   assert.match(detectToolStatusLabel('ပို့ဆောင်ခ တွက်ပေးပါ', 'my'), /တွက်ချက်/);
+});
+
+test('greetings and small talk return warm replies with NO cards and NO upcoming trips', () => {
+  for (const msg of ['hi', 'hello!', 'မင်္ဂလာပါ', 'thanks']) {
+    const res = runLocalAiAssistantFallback({
+      message: msg,
+      history: [],
+      appContext: BASE_CONTEXT,
+      userRole: 'guest',
+      isAuthenticated: false,
+    });
+    assert.equal(res.actionCards.length, 0, `Expected no cards for "${msg}"`);
+    assert.equal(res.toolNamesUsed.includes('get_upcoming_trips'), false, `Unexpected trips call for "${msg}"`);
+  }
+  const myRes = runLocalAiAssistantFallback({
+    message: 'မင်္ဂလာပါ',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(isBurmeseText(myRes.reply), true);
+});
+
+test('specific shipping questions answer only that hub and never dump upcoming trips', () => {
+  const perfumeRes = runLocalAiAssistantFallback({
+    message: 'how do I ship perfume from Japan?',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(perfumeRes.toolNamesUsed.includes('get_upcoming_trips'), false);
+  assert.match(perfumeRes.reply, /Japan/i);
+  assert.match(perfumeRes.reply, /Perfume/i);
+  assert.equal(perfumeRes.actionCards[0]?.type, 'facility');
+  if (perfumeRes.actionCards[0]?.type === 'facility') {
+    assert.equal(perfumeRes.actionCards[0].facility.id, 'fac-jp');
+  }
+
+  const bkkRes = runLocalAiAssistantFallback({
+    message: "what's the Bangkok warehouse address?",
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(bkkRes.toolNamesUsed.includes('get_upcoming_trips'), false);
+  assert.equal(bkkRes.actionCards[0]?.type, 'facility');
+  if (bkkRes.actionCards[0]?.type === 'facility') {
+    assert.equal(bkkRes.actionCards[0].facility.id, 'fac-th');
+  }
+
+  const krRateRes = runLocalAiAssistantFallback({
+    message: 'what are the rates for cosmetics from Korea?',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(krRateRes.toolNamesUsed.includes('get_upcoming_trips'), false);
+  assert.equal(krRateRes.actionCards.length, 0);
+  assert.match(krRateRes.reply, /Korea/i);
+  assert.match(krRateRes.reply, /Cosmetics/i);
+  assert.match(krRateRes.reply, /22,000/);
+  assert.doesNotMatch(krRateRes.reply, /Thailand|Singapore|Japan/i);
+});
+
+test('incomplete estimate, booking, and unrecognized queries ask clarifying questions without dumping trips', () => {
+  const estClarify = runLocalAiAssistantFallback({
+    message: 'estimate cost',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(estClarify.actionCards.length, 0);
+  assert.equal(estClarify.toolNamesUsed.length, 0);
+  assert.match(estClarify.reply, /country|weight/i);
+
+  const bookClarify = runLocalAiAssistantFallback({
+    message: 'book a parcel',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(bookClarify.actionCards.length, 0);
+  assert.equal(bookClarify.toolNamesUsed.length, 0);
+  assert.match(bookClarify.reply, /hub country|items/i);
+
+  const unknownRes = runLocalAiAssistantFallback({
+    message: 'tell me a joke about bananas',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(unknownRes.actionCards.length, 0);
+  assert.equal(unknownRes.toolNamesUsed.includes('get_upcoming_trips'), false);
+});
+
+test('follow-up messages resolve prior history context for weight and country switches', () => {
+  const turn1 = runLocalAiAssistantFallback({
+    message: 'Estimate 2kg cosmetics from Thailand',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  const history1 = [
+    { role: 'user' as const, content: 'Estimate 2kg cosmetics from Thailand' },
+    { role: 'assistant' as const, content: turn1.reply },
+  ];
+
+  const weightFollowUp = runLocalAiAssistantFallback({
+    message: 'make it 3kg instead',
+    history: history1,
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(weightFollowUp.toolNamesUsed[0], 'estimate_shipping_cost');
+  assert.equal(weightFollowUp.actionCards[0]?.type, 'estimate');
+  if (weightFollowUp.actionCards[0]?.type === 'estimate') {
+    assert.equal(weightFollowUp.actionCards[0].originCity, 'Thailand');
+    assert.equal(weightFollowUp.actionCards[0].totalAmount, 600);
+  }
+
+  const countryFollowUp = runLocalAiAssistantFallback({
+    message: 'how about Singapore?',
+    history: history1,
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(countryFollowUp.toolNamesUsed[0], 'estimate_shipping_cost');
+  assert.equal(countryFollowUp.actionCards[0]?.type, 'estimate');
+  if (countryFollowUp.actionCards[0]?.type === 'estimate') {
+    assert.equal(countryFollowUp.actionCards[0].originCity, 'Singapore');
+    assert.equal(countryFollowUp.actionCards[0].totalAmount, 24);
+  }
+});
+
+test('booking clarifying reply flows seamlessly into draft card without borrowing unrelated prior context', () => {
+  const qnaTurn = runLocalAiAssistantFallback({
+    message: 'how do I ship perfume from Japan?',
+    history: [],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  const turn1 = runLocalAiAssistantFallback({
+    message: 'book a parcel',
+    history: [
+      { role: 'user', content: 'how do I ship perfume from Japan?' },
+      { role: 'assistant', content: qnaTurn.reply },
+    ],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(turn1.actionCards.length, 0);
+  assert.equal(turn1.toolNamesUsed.length, 0);
+  assert.match(turn1.reply, /hub country/i);
+
+  const turn2 = runLocalAiAssistantFallback({
+    message: 'Thailand, 2kg cosmetics',
+    history: [
+      { role: 'user', content: 'how do I ship perfume from Japan?' },
+      { role: 'assistant', content: qnaTurn.reply },
+      { role: 'user', content: 'book a parcel' },
+      { role: 'assistant', content: turn1.reply },
+    ],
+    appContext: BASE_CONTEXT,
+    userRole: 'guest',
+    isAuthenticated: false,
+  });
+  assert.equal(turn2.toolNamesUsed[0], 'prepare_booking_draft');
+  assert.equal(turn2.actionCards[0]?.type, 'booking_draft');
+  if (turn2.actionCards[0]?.type === 'booking_draft') {
+    assert.equal(turn2.actionCards[0].originCity, 'Thailand');
+    assert.equal(turn2.actionCards[0].totalAmount, 400);
+    assert.equal(turn2.actionCards[0].items[0].description, 'cosmetics');
+  }
+});
+
+test('trimAiHistory omits static welcome message while retaining real turns', () => {
+  const msgs: AiChatMessage[] = [
+    { id: 'welcome-ai', role: 'assistant', content: 'Welcome!', timestamp: futureIso(0) },
+    { id: 'u-1', role: 'user', content: 'hi', timestamp: futureIso(0) },
+    { id: 'a-1', role: 'assistant', content: 'Hello!', timestamp: futureIso(0) },
+  ];
+  const trimmed = trimAiHistory(msgs, 10);
+  assert.equal(trimmed.length, 2);
+  assert.equal(trimmed[0].content, 'hi');
 });

@@ -706,14 +706,21 @@ export function AiAssistantDrawer({
                 </div>
               ))}
             </div>
-            <div className="flex items-baseline justify-between pt-0.5">
-              <span className="font-semibold text-slate-500 dark:text-slate-400">
-                Estimated Total (finalized at hub)
+            <div className="flex items-center justify-between gap-3 pt-0.5">
+              <span className="text-[11px] font-semibold leading-snug text-slate-500 dark:text-slate-400">
+                Estimated Total
+                <span className="block text-[10px] font-normal">(finalized at hub)</span>
               </span>
-              <span className="font-mono text-sm font-extrabold text-[#1B365D] tabular-nums dark:text-white">
-                {pair.primary}
-                {pair.mmkEquivalent ? ` (${pair.mmkEquivalent})` : ''}
-              </span>
+              <div className="shrink-0 text-right font-mono tabular-nums">
+                <p className="whitespace-nowrap text-sm font-extrabold text-[#1B365D] dark:text-white">
+                  {pair.primary}
+                </p>
+                {pair.mmkEquivalent && (
+                  <p className="whitespace-nowrap text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {pair.mmkEquivalent}
+                  </p>
+                )}
+              </div>
             </div>
 
             {card.status === 'confirmed' && (
@@ -1022,8 +1029,8 @@ export function AiAssistantDrawer({
 
   const panelClass =
     variant === 'admin'
-      ? 'animate-ai-drawer lg:animate-ai-panel fixed inset-x-0 bottom-0 z-50 flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-[#F4F8FB] shadow-2xl dark:border-sky-300/20 dark:bg-[#081928] lg:inset-y-0 lg:left-auto lg:right-0 lg:max-h-none lg:w-[420px] lg:rounded-none lg:rounded-l-2xl'
-      : 'animate-ai-drawer fixed inset-x-0 bottom-0 z-50 flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-[#F4F8FB] shadow-2xl dark:border-sky-300/20 dark:bg-[#081928] md:inset-x-auto md:bottom-6 md:right-6 md:h-[640px] md:max-h-[calc(100dvh-3rem)] md:w-[410px] md:rounded-2xl';
+      ? 'animate-ai-drawer lg:animate-ai-panel fixed inset-x-2 bottom-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-50 flex max-h-[82dvh] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#F4F8FB] shadow-2xl dark:border-sky-300/20 dark:bg-[#081928] lg:inset-y-0 lg:inset-x-auto lg:left-auto lg:right-0 lg:max-h-none lg:w-[420px] lg:rounded-none lg:rounded-l-2xl'
+      : 'animate-ai-drawer fixed inset-x-2 bottom-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-50 flex max-h-[82dvh] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#F4F8FB] shadow-2xl dark:border-sky-300/20 dark:bg-[#081928] md:inset-x-auto md:bottom-6 md:right-6 md:h-[640px] md:max-h-[calc(100dvh-3rem)] md:w-[410px] md:rounded-2xl';
 
   return (
     <>
@@ -1154,7 +1161,7 @@ export function AiAssistantDrawer({
             </div>
 
             {/* Quick-action chips + input bar */}
-            <div className="pb-safe shrink-0 border-t border-slate-200/80 bg-white px-3 pt-2.5 dark:border-sky-300/12 dark:bg-[#0B1D2E]">
+            <div className="shrink-0 border-t border-slate-200/80 bg-white px-3 pb-4 pt-2.5 dark:border-sky-300/12 dark:bg-[#0B1D2E] lg:pb-[max(1.25rem,env(safe-area-inset-bottom))]">
               <div className="no-scrollbar mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
                 {quickChips.map((chip) => (
                   <button
@@ -1174,7 +1181,7 @@ export function AiAssistantDrawer({
                   e.preventDefault();
                   void sendMessage(input);
                 }}
-                className="flex items-center gap-2 pb-2"
+                className="flex items-center gap-2"
               >
                 <input
                   ref={inputRef}

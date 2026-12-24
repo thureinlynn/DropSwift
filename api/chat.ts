@@ -280,7 +280,7 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
       type: 'function',
       name: 'get_upcoming_trips',
       description:
-        'Find upcoming open air-cargo ShipmentTrips sorted strictly by nearest departureDate. Optional country filter (e.g., Thailand, Singapore, Japan, Korea, China, US, Europe, Myanmar).',
+        'ONLY call when the user explicitly asks about upcoming schedules, departure dates, cutoff dates, available routes, or trips. NEVER call for greetings, small talk, warehouse addresses, rates, shipping how-tos, or unrelated questions. Sorted strictly by nearest departureDate.',
       parameters: {
         type: 'object',
         properties: {
@@ -299,13 +299,13 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
       type: 'function',
       name: 'get_facility_info',
       description:
-        'Get warehouse checkout address, local pickup address, phone, Viber, WhatsApp, operating hours, and native currency for a hub country.',
+        'Call ONLY when the user asks for a hub warehouse checkout address, local pickup address, phone, Viber, WhatsApp, operating hours, or country-specific shipping instructions.',
       parameters: {
         type: 'object',
         properties: {
           country: {
             type: 'string',
-            description: 'Hub country or city name (e.g. Thailand, Singapore, Japan, Myanmar).',
+            description: 'Hub country or city name (e.g. Thailand, Singapore, Japan, Korea, Myanmar).',
           },
         },
         required: ['country'],
@@ -315,7 +315,7 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
       type: 'function',
       name: 'estimate_shipping_cost',
       description:
-        'Calculate an itemized shipping cost estimate using a trip actual rate card in native currency plus MMK equivalent when enabled.',
+        'Call ONLY when the hub/trip AND at least one item type or weight/quantity are known (from the message or conversation history). If country, item type, or weight/quantity is missing, do NOT call — ask one brief clarifying question instead. Calculates itemized fees using the trip actual rate card plus MMK equivalent.',
       parameters: {
         type: 'object',
         properties: {
@@ -343,7 +343,8 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
     {
       type: 'function',
       name: 'copy_warehouse_address',
-      description: 'Render a 1-tap copy card for a facility online-shopping checkout address.',
+      description:
+        'Call ONLY when the user explicitly wants to copy a facility online-shopping checkout address. Renders a 1-tap copy card.',
       parameters: {
         type: 'object',
         properties: {
@@ -359,7 +360,7 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
       type: 'function',
       name: 'prepare_booking_draft',
       description:
-        'Prepare an interactive Review & Confirm Booking action card inside chat from the user rough shopping list and intended trip. Never submits directly without user confirmation.',
+        'Call ONLY when the user clearly intends to book/ship AND both the route/hub and rough items are specified (from this message or conversation history). If route or items are missing, ask one brief clarifying question instead of guessing. Never submits directly.',
       parameters: {
         type: 'object',
         properties: {
@@ -529,8 +530,8 @@ function buildSystemInstruction(
 
   const bookingCount = ctx.currentUserBookings.length;
 
-  return `You are **DropSwift AI**, the friendly, energetic, mobile-first air cargo & parcel forwarding assistant for DropSwift.
-You speak naturally in **English** and **Burmese (Myanmar Unicode)**. Always reply in the same language the user writes in (Burmese if the user writes Burmese script, otherwise English).
+  return `You are **DropSwift AI**, a sharp, helpful air cargo & parcel forwarding specialist for DropSwift.
+Reply in the exact same language as the user (natural English or natural Burmese/Myanmar Unicode). Match their tone and keep answers crisp, direct, and conversational.
 
 CURRENT SESSION:
 - Authenticated: ${isAuthenticated ? 'yes' : 'no (guest)'}
@@ -542,15 +543,20 @@ CURRENT SESSION:
 LIVE FACILITIES (ground strictly in these):
 ${facilitySummary || '(none loaded)'}
 
-LIVE UPCOMING TRIPS (sorted by nearest departureDate):
+LIVE UPCOMING TRIPS (reference data only — do NOT dump unless explicitly asked):
 ${tripSummary || '(no open upcoming trips)'}
 
-STRICT RULES:
-1. NEVER hallucinate trip dates, addresses, phone numbers, rates, or tracking codes. ALWAYS call the matching tool or quote only exact data from the live snapshot above.
-2. Pricing has NO extra handling fee or commission — total is strictly the sum of line items.
-3. Always be action-taking: when a user asks about trips, addresses, cost estimates, booking, tracking, editing, preferences, navigation, or admin actions, CALL the appropriate tool so the app renders interactive inline Action Cards.
-4. Safety: NEVER tell the user a booking, edit, status change, or bulk dispatch is already finalized — explain that they should review and tap the confirmation button on the card.
-5. Keep replies concise, warm, well-structured, and easy to scan on a phone screen (2–4 short sentences max when cards already display the details).`;
+INTENT ROUTING & STRICT RELEVANCE RULES:
+1. **Answer the user's actual question FIRST** in plain conversational text. Never dump raw JSON, giant bullet lists, or unrelated country trips.
+2. **NEVER call \`get_upcoming_trips\`** or list multiple trips unless the user specifically asks about schedules, departure dates, available routes, or upcoming trips.
+3. **Greeting / small talk** ("hi", "hello", "hey", "thanks", "မင်္ဂလာပါ") → respond warmly in 1–2 short sentences in the same language and ask how you can help. Do NOT call any tools.
+4. **Specific question** (e.g. "how do I ship perfume from Japan?", "what's the Bangkok warehouse address?", "what are the rates for cosmetics from Korea?") → answer ONLY that specific question concisely. Call \`get_facility_info\` or quote only that hub's exact rate(s). Never include unrelated countries or all trips.
+5. **Cost estimate** → if country, item type, or weight/quantity is missing, ask **one brief, smart clarifying question** instead of guessing or calling a tool. When details are known, call \`estimate_shipping_cost\`.
+6. **Booking intent** → extract route and rough items and call \`prepare_booking_draft\`. If route or items are missing, ask **one brief clarifying question** instead of guessing a trip.
+7. **Tracking** → call \`track_my_packages\` (which handles guest sign-in cleanly if not logged in).
+8. **Follow-ups & clarifications** ("how about Thailand?", "make it 3kg instead") → use the conversation history to resolve prior context instead of restarting from scratch.
+9. **Action cards**: only invoke a tool (and therefore attach an action card) when it directly helps complete what the user just asked for.
+10. **Strict grounding & safety**: ground every date, rate, address, and contact strictly in live appContext — never invent data. Pricing has NO extra handling fee or commission (total is strictly the sum of line items). Never say a booking, edit, status update, or bulk dispatch is already finalized — ask the user to review and tap the confirmation button on the card.`;
 }
 
 function executeTool(
@@ -1092,7 +1098,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         step.type === 'function_call',
     );
 
+    const isDev = typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production';
+
     if (functionCalls.length === 0) {
+      if (isDev) {
+        console.info('[DropSwift AI api/chat]', {
+          model: 'gemini-helium',
+          historyTurns: history.length,
+          toolsCalled: [],
+          upcomingTripsCalled: false,
+          userRole,
+        });
+      }
       return res.status(200).json({
         reply: turn1.output_text?.trim() || 'How can I help with your shipment today?',
         actionCards,
@@ -1119,6 +1136,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       };
     });
 
+    if (isDev) {
+      console.info('[DropSwift AI api/chat]', {
+        model: 'gemini-helium',
+        historyTurns: history.length,
+        toolsCalled: toolNamesUsed,
+        upcomingTripsCalled: toolNamesUsed.includes('get_upcoming_trips'),
+        userRole,
+      });
+    }
+
     const turn2 = await ai.interactions.create({
       model: 'gemini-helium',
       input: [
@@ -1132,10 +1159,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       store: false,
     });
 
+    const cleanReply =
+      turn2.output_text?.trim() ||
+      turn1.output_text?.trim() ||
+      'Here are the details you asked for below.';
+
     return res.status(200).json({
-      reply:
-        turn2.output_text?.trim() ||
-        'I prepared the details below for you — review and tap any action button to continue.',
+      reply: cleanReply,
       actionCards,
       clientEffects,
       toolNamesUsed,
