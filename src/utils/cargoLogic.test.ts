@@ -127,9 +127,29 @@ test('calculateBookingTotals computes native subtotal, handling fee, and MMK sna
     4450,
   );
   assert.equal(totals.subtotal, 29);
-  assert.equal(totals.handlingFee, 3); // min $3 fee > 4% ($1.16)
-  assert.equal(totals.totalAmount, 32);
-  assert.equal(totals.totalMmkSnapshot, 32 * 4450);
+  assert.equal(totals.handlingFee, 0);
+  assert.equal(totals.totalAmount, 29);
+  assert.equal(totals.totalMmkSnapshot, 29 * 4450);
+
+  const mmkTotals = calculateBookingTotals(
+    [
+      {
+        id: 'i2',
+        rateCardItemId: 'r2',
+        itemType: 'Domestic Parcel',
+        unit: 'kg',
+        quantity: 3,
+        unitRate: 4500.4,
+        lineTotal: 13501.2,
+      },
+    ],
+    'MMK',
+    1,
+  );
+  assert.equal(mmkTotals.subtotal, 13501);
+  assert.equal(mmkTotals.handlingFee, 0);
+  assert.equal(mmkTotals.totalAmount, 13501);
+  assert.equal(mmkTotals.totalMmkSnapshot, 13501);
 });
 
 test('performBulkDispatch marks trip departed and transitions ONLY received packages in that trip', () => {
@@ -431,9 +451,9 @@ test('updateBookingStatusWithTimeline applies and clears pricing confirmation cl
 
 test('every region maps to a unique distinct native currency matching seed facilities', () => {
   const regions = Object.keys(REGION_CURRENCY_MAP) as (keyof typeof REGION_CURRENCY_MAP)[];
-  assert.equal(regions.length, 7);
+  assert.equal(regions.length, 8);
   const currencies = regions.map((r) => getCurrencyForRegion(r));
-  assert.equal(new Set(currencies).size, 7);
+  assert.equal(new Set(currencies).size, 8);
   assert.equal(getCurrencyForRegion('TH'), 'THB');
   assert.equal(getCurrencyForRegion('US'), 'USD');
   assert.equal(getCurrencyForRegion('EU'), 'EUR');
@@ -441,6 +461,7 @@ test('every region maps to a unique distinct native currency matching seed facil
   assert.equal(getCurrencyForRegion('KR'), 'KRW');
   assert.equal(getCurrencyForRegion('SG'), 'SGD');
   assert.equal(getCurrencyForRegion('CN'), 'CNY');
+  assert.equal(getCurrencyForRegion('MM'), 'MMK');
 
   const seed = createSeedState();
   for (const fac of seed.facilities) {
@@ -450,6 +471,11 @@ test('every region maps to a unique distinct native currency matching seed facil
       `Expected ${fac.code} (${fac.region}) to use ${getCurrencyForRegion(fac.region)}, got ${fac.currency}`,
     );
   }
+
+  assert.equal(convertToMmk(15000, 'MMK', 1), 15000);
+  const mmkPair = formatPricePair(15000, 'MMK', 1, seed.settings);
+  assert.equal(mmkPair.primary, '15,000 MMK');
+  assert.equal(mmkPair.mmkEquivalent, null);
 });
 
 test('splitAddressLines, joinAddressLines, and buildStandardAddressFormat preserve optional line 2 cleanly', () => {

@@ -49,11 +49,11 @@ service cloud.firestore {
     }
 
     function isSupportedCurrency(val) {
-      return val in ['USD', 'EUR', 'JPY', 'KRW', 'SGD', 'CNY', 'THB'];
+      return val in ['USD', 'EUR', 'JPY', 'KRW', 'SGD', 'CNY', 'THB', 'MMK'];
     }
 
     function isRegionCode(val) {
-      return val in ['US', 'EU', 'JP', 'KR', 'SG', 'CN', 'TH'];
+      return val in ['US', 'EU', 'JP', 'KR', 'SG', 'CN', 'TH', 'MM'];
     }
 
     function isTripStatus(val) {
@@ -173,7 +173,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'name', 'email', 'phone', 'gender', 'country', 'city',
-          'role', 'authProvider', 'avatarSeed', 'avatarPresetIndex',
+          'role', 'authProvider', 'avatarUrl', 'avatarSeed', 'avatarPresetIndex',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -185,6 +185,7 @@ service cloud.firestore {
         && isOptionalString(data, 'city', 80)
         && data.role in ['user', 'admin']
         && data.authProvider in ['google', 'email']
+        && isOptionalString(data, 'avatarUrl', 600)
         && data.avatarSeed is string && data.avatarSeed.size() >= 1 && data.avatarSeed.size() <= 80
         && isOptionalNumber(data, 'avatarPresetIndex')
         && data.createdAt is timestamp
@@ -305,7 +306,7 @@ service cloud.firestore {
             userId == request.auth.uid
             && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'phone', 'gender', 'country', 'city', 'updatedAt'
+              'name', 'phone', 'gender', 'country', 'city', 'avatarUrl', 'updatedAt'
             ])
           )
         );

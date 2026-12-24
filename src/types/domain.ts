@@ -1,6 +1,6 @@
 export type CurrencyCode = 'USD' | 'EUR' | 'JPY' | 'KRW' | 'SGD' | 'CNY' | 'THB' | 'MMK';
 
-export type RegionCode = 'US' | 'EU' | 'JP' | 'KR' | 'SG' | 'CN' | 'TH';
+export type RegionCode = 'US' | 'EU' | 'JP' | 'KR' | 'SG' | 'CN' | 'TH' | 'MM';
 
 export type TripStatus = 'scheduled' | 'boarding' | 'departed' | 'arrived';
 
@@ -33,7 +33,7 @@ export interface Facility {
   name: string;
   city: string;
   country: string;
-  currency: Exclude<CurrencyCode, 'MMK'>;
+  currency: CurrencyCode;
   mmkFxRate: number;
   facilityAddress: string;
   pickupAddress: string;
@@ -85,7 +85,7 @@ export interface PackageBooking {
   recipientName: string;
   recipientPhone: string;
   deliveryNotes?: string;
-  currency: Exclude<CurrencyCode, 'MMK'>;
+  currency: CurrencyCode;
   mmkFxRateSnapshot: number;
   items: PackageItem[];
   subtotal: number;
@@ -113,7 +113,7 @@ export interface UserAccount {
   city?: string;
   role: UserRole;
   authProvider: AuthProviderType;
-  avatarUrl?: string; // legacy field kept optional for storage compatibility
+  avatarUrl?: string; // Google photo URL or legacy avatar URL
   avatarSeed: string; // random immutable DiceBear seed
   avatarPresetIndex?: number; // legacy fallback pattern index
   createdAt: string;

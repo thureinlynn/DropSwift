@@ -107,9 +107,12 @@ function mapFacilityDoc(id: string, data: Record<string, unknown>): Facility {
     city: String(data.city || ''),
     country: String(data.country || ''),
     currency: expectedCurrency,
-    mmkFxRate: currencyMismatch
-      ? DEFAULT_FX_TO_MMK[expectedCurrency]
-      : Number(data.mmkFxRate) || DEFAULT_FX_TO_MMK[expectedCurrency],
+    mmkFxRate:
+      expectedCurrency === 'MMK'
+        ? 1
+        : currencyMismatch
+          ? DEFAULT_FX_TO_MMK[expectedCurrency]
+          : Number(data.mmkFxRate) || DEFAULT_FX_TO_MMK[expectedCurrency],
     facilityAddress: String(data.facilityAddress || ''),
     pickupAddress: String(data.pickupAddress || ''),
     phone: String(data.phone || ''),
@@ -183,6 +186,7 @@ function mapUserDoc(id: string, data: Record<string, unknown>): UserAccount {
     ...(data.city ? { city: String(data.city) } : {}),
     role: data.role === 'admin' ? 'admin' : 'user',
     authProvider: data.authProvider === 'google' ? 'google' : 'email',
+    ...(data.avatarUrl ? { avatarUrl: String(data.avatarUrl) } : {}),
     avatarSeed,
     avatarPresetIndex:
       typeof data.avatarPresetIndex === 'number'
@@ -507,6 +511,10 @@ export async function upsertFacilityDoc(facility: Facility): Promise<void> {
   const createdAt = exists ? await resolveCreatedAt('facilities', id) : serverTimestamp();
 
   const regionCurrency = getCurrencyForRegion(facility.region);
+  const safeFxRate =
+    regionCurrency === 'MMK'
+      ? 1
+      : Number(facility.mmkFxRate) || DEFAULT_FX_TO_MMK[regionCurrency];
   const payload = stripUndefined({
     id,
     code: facility.code.trim().slice(0, 20),
@@ -515,7 +523,7 @@ export async function upsertFacilityDoc(facility: Facility): Promise<void> {
     city: facility.city.trim().slice(0, 80),
     country: facility.country.trim().slice(0, 80),
     currency: regionCurrency,
-    mmkFxRate: Number(facility.mmkFxRate) || DEFAULT_FX_TO_MMK[regionCurrency],
+    mmkFxRate: safeFxRate,
     facilityAddress: facility.facilityAddress.trim().slice(0, 400),
     pickupAddress: (facility.pickupAddress || '').trim().slice(0, 400),
     phone: (facility.phone || '').trim().slice(0, 60),

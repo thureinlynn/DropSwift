@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Edit3,
   Plus,
@@ -32,6 +34,16 @@ import { formatMoney } from '../utils/currency';
 
 const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WEEKDAYS_MY = ['တနင်္ဂ', 'တနင်္လာ', 'အင်္ဂါ', 'ဗုဒ္ဓ', 'ကြာသ', 'သောကြာ', 'စနေ'];
+const ADMIN_COLLAPSE_KEY = 'dropswift_admin_cal_collapsed_v1';
+const SWIPE_THRESHOLD_PX = 48;
+
+function readAdminCalCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(ADMIN_COLLAPSE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 interface AdminOverviewPanelProps {
   facilities: Facility[];
@@ -107,6 +119,45 @@ export function AdminOverviewPanel({
   const [viewYear, setViewYear] = useState(initialDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
   const [selectedDateKey, setSelectedDateKey] = useState(initialAnchorKey);
+  const [slideDir, setSlideDir] = useState<'none' | 'next' | 'prev'>('none');
+  const [animSeq, setAnimSeq] = useState(0);
+  const [calCollapsed, setCalCollapsed] = useState<boolean>(() => readAdminCalCollapsed());
+
+  const swipeStartRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
+
+  const toggleCalCollapsed = () => {
+    setCalCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(ADMIN_COLLAPSE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleCalTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY, active: true };
+  };
+
+  const handleCalTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!swipeStartRef.current.active) return;
+    swipeStartRef.current.active = false;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - swipeStartRef.current.x;
+    const dy = touch.clientY - swipeStartRef.current.y;
+    if (Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      handleStepMonth(dx < 0 ? 1 : -1);
+    }
+  };
 
   const cells = useMemo(
     () => buildCalendarMonthGrid(viewYear, viewMonth),
@@ -179,6 +230,8 @@ export function AdminOverviewPanel({
 
   const handleStepMonth = (delta: number) => {
     const next = shiftCalendarMonth(viewYear, viewMonth, delta);
+    setSlideDir(delta > 0 ? 'next' : 'prev');
+    setAnimSeq((n) => n + 1);
     setViewYear(next.year);
     setViewMonth(next.monthIndex);
   };
@@ -187,12 +240,18 @@ export function AdminOverviewPanel({
     const key = toDateKey(trip.departureDate);
     const d = parseDateKey(key);
     if (!d) return;
+    const isForward = d.getFullYear() * 12 + d.getMonth() >= viewYear * 12 + viewMonth;
+    setSlideDir(isForward ? 'next' : 'prev');
+    setAnimSeq((n) => n + 1);
     setViewYear(d.getFullYear());
     setViewMonth(d.getMonth());
     setSelectedDateKey(key);
   };
 
   const handleJumpToday = () => {
+    const isForward = today.getFullYear() * 12 + today.getMonth() >= viewYear * 12 + viewMonth;
+    setSlideDir(isForward ? 'next' : 'prev');
+    setAnimSeq((n) => n + 1);
     setViewYear(today.getFullYear());
     setViewMonth(today.getMonth());
     setSelectedDateKey(todayKey);
@@ -254,7 +313,7 @@ export function AdminOverviewPanel({
               Your Firestore database is empty
             </h2>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-              Load the 7 default origin hubs (US, EU, JP, KR, SG, CN, TH) and sample air cargo trips to get started.
+              Load the default origin hubs (US, EU, JP, KR, SG, CN, TH) and sample air cargo trips to get started.
             </p>
           </div>
           <button
@@ -344,93 +403,205 @@ export function AdminOverviewPanel({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
+                {!calCollapsed && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleStepMonth(-1)}
+                      aria-label={t('calendarPrevMonth')}
+                      className="pressable flex h-8 w-8 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22"
+                    >
+                      <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStepMonth(1)}
+                      aria-label={t('calendarNextMonth')}
+                      className="pressable flex h-8 w-8 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22"
+                    >
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
-                  onClick={() => handleStepMonth(-1)}
-                  aria-label={t('calendarPrevMonth')}
-                  className="pressable flex h-9 w-9 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22"
+                  onClick={toggleCalCollapsed}
+                  aria-expanded={!calCollapsed}
+                  aria-label={calCollapsed ? t('calendarExpand') : t('calendarMinimize')}
+                  title={calCollapsed ? t('calendarExpand') : t('calendarMinimize')}
+                  className="pressable flex h-8 w-8 items-center justify-center rounded-xl bg-white/16 text-white hover:bg-white/26"
                 >
-                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleStepMonth(1)}
-                  aria-label={t('calendarNextMonth')}
-                  className="pressable flex h-9 w-9 items-center justify-center rounded-xl bg-white/12 text-white hover:bg-white/22"
-                >
-                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  {calCollapsed ? (
+                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                  )}
                 </button>
               </div>
             </div>
 
-            {/* Hub Filter + Quick Jump */}
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <select
-                aria-label="Filter calendar by hub"
-                value={hubFilter}
-                onChange={(e) => handleHubFilterChange(e.target.value)}
-                className="min-h-[30px] rounded-lg border border-white/20 bg-white/12 px-2 text-xs font-semibold text-white focus:outline-none [&>option]:text-slate-900"
-              >
-                <option value="ALL">{t('adminAllHubsFilter')}</option>
-                {facilities.map((fac) => (
-                  <option key={fac.id} value={fac.id}>
-                    {fac.name} ({fac.country || regionLabel(fac.region)})
-                  </option>
-                ))}
-              </select>
-              <div className="flex shrink-0 items-center gap-2">
-                {(viewYear !== today.getFullYear() || viewMonth !== today.getMonth()) && (
-                  <button
-                    type="button"
-                    onClick={handleJumpToday}
-                    className="pressable whitespace-nowrap font-semibold text-sky-100 underline-offset-2 hover:text-white hover:underline"
+            {!calCollapsed && (
+              <>
+                {/* Hub Filter + Quick Jump */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <select
+                    aria-label="Filter calendar by hub"
+                    value={hubFilter}
+                    onChange={(e) => handleHubFilterChange(e.target.value)}
+                    className="min-h-[30px] rounded-lg border border-white/20 bg-white/12 px-2 text-xs font-semibold text-white focus:outline-none [&>option]:text-slate-900"
                   >
-                    {t('calendarTodayBtn')}
-                  </button>
-                )}
-                {nextUpcomingTrip && !isViewingAnchorMonth && (
-                  <button
-                    type="button"
-                    onClick={() => handleJumpToTrip(nextUpcomingTrip)}
-                    className="pressable whitespace-nowrap font-bold text-[#FF8C3B] underline-offset-2 hover:text-orange-200 hover:underline"
-                  >
-                    {t('calendarNextTripBtn')}
-                  </button>
-                )}
-              </div>
-            </div>
+                    <option value="ALL">{t('adminAllHubsFilter')}</option>
+                    {facilities.map((fac) => (
+                      <option key={fac.id} value={fac.id}>
+                        {fac.name} ({fac.country || regionLabel(fac.region)})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {(viewYear !== today.getFullYear() || viewMonth !== today.getMonth()) && (
+                      <button
+                        type="button"
+                        onClick={handleJumpToday}
+                        className="pressable whitespace-nowrap font-semibold text-sky-100 underline-offset-2 hover:text-white hover:underline"
+                      >
+                        {t('calendarTodayBtn')}
+                      </button>
+                    )}
+                    {nextUpcomingTrip && !isViewingAnchorMonth && (
+                      <button
+                        type="button"
+                        onClick={() => handleJumpToTrip(nextUpcomingTrip)}
+                        className="pressable whitespace-nowrap font-bold text-[#FF8C3B] underline-offset-2 hover:text-orange-200 hover:underline"
+                      >
+                        {t('calendarNextTripBtn')}
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-            {/* Unboxed Legend */}
-            <div className="mt-2 flex items-center gap-3 text-[11px] text-sky-100/85">
-              <span className="flex items-center gap-1 whitespace-nowrap">
-                <span className="h-1.5 w-3 rounded-full bg-[#7DD3FC]" aria-hidden="true" />
-                {t('calendarOpenLegend')}
-              </span>
-              <span className="flex items-center gap-1 whitespace-nowrap">
-                <span className="h-1.5 w-3 rounded-full bg-[#FF8C3B]" aria-hidden="true" />
-                {t('calendarClosingLegend')}
-              </span>
-              <span className="flex items-center gap-1 whitespace-nowrap">
-                <span className="h-1.5 w-3 rounded-full bg-white/35" aria-hidden="true" />
-                {t('calendarDepartedLegend')}
-              </span>
-            </div>
+                {/* Unboxed Legend */}
+                <div className="mt-2 flex items-center gap-3 text-[11px] text-sky-100/85">
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    <span className="h-1.5 w-3 rounded-full bg-[#7DD3FC]" aria-hidden="true" />
+                    {t('calendarOpenLegend')}
+                  </span>
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    <span className="h-1.5 w-3 rounded-full bg-[#FF8C3B]" aria-hidden="true" />
+                    {t('calendarClosingLegend')}
+                  </span>
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    <span className="h-1.5 w-3 rounded-full bg-white/35" aria-hidden="true" />
+                    {t('calendarDepartedLegend')}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Calendar Grid */}
-          <div className="p-3.5 sm:p-4">
+          {/* Compact Mini Info Calendar Strip (when minimized) */}
+          {calCollapsed && (
             <div
-              className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400"
-              aria-hidden="true"
+              className="animate-mini-strip flex items-center justify-between gap-3 px-4 py-3"
+              onTouchStart={handleCalTouchStart}
+              onTouchEnd={handleCalTouchEnd}
             >
-              {weekdays.map((day) => (
-                <div key={day} className="truncate py-1">
-                  {day}
-                </div>
-              ))}
+              {(() => {
+                const miniTrip = selectedTrips[0] ?? nextUpcomingTrip;
+                const miniFac = miniTrip ? facilitiesById[miniTrip.facilityId] : undefined;
+                if (!miniTrip) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={toggleCalCollapsed}
+                      className="flex w-full items-center justify-between text-xs text-slate-500 dark:text-slate-400"
+                    >
+                      <span>{t('calendarMiniNoUpcoming')}</span>
+                      <span className="font-semibold text-[#0A7EA4] dark:text-sky-300">
+                        {t('calendarExpand')}
+                      </span>
+                    </button>
+                  );
+                }
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={toggleCalCollapsed}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      <div className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl bg-[#E9F5FA] font-mono text-[#0B3C5D] dark:bg-sky-950/70 dark:text-sky-200">
+                        <span className="text-[9px] font-bold uppercase leading-none text-[#0A7EA4] dark:text-sky-400">
+                          {new Intl.DateTimeFormat('en-US', { month: 'short' }).format(
+                            new Date(miniTrip.departureDate),
+                          )}
+                        </span>
+                        <span className="mt-0.5 text-sm font-extrabold leading-none tabular-nums">
+                          {new Date(miniTrip.departureDate).getDate()}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1.5 truncate font-display text-xs font-extrabold text-[#0B3C5D] dark:text-white">
+                          <CountryFlag region={miniFac?.region} className="h-3 w-4 shrink-0" />
+                          <span className="truncate">
+                            {miniFac?.country || (miniFac ? regionLabel(miniFac.region) : miniTrip.originCity)} →{' '}
+                            {miniTrip.destinationCity || t('destinationMyanmar')}
+                          </span>
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                          <span className="font-mono">{miniTrip.tripCode}</span>
+                          <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
+                          <span>{tripStatusLabel(miniTrip.status)}</span>
+                        </p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenNewTrip()}
+                      className="pressable shrink-0 rounded-lg bg-[#F26430] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#DC501F]"
+                    >
+                      + {t('addTrip')}
+                    </button>
+                  </>
+                );
+              })()}
             </div>
+          )}
 
-            <div className="mt-1 grid grid-cols-7 gap-1" role="grid" aria-label={monthLabel}>
+          {/* Smooth Accordion Calendar Body */}
+          <div
+            className="calendar-accordion"
+            data-collapsed={calCollapsed ? 'true' : 'false'}
+            aria-hidden={calCollapsed}
+          >
+            <div className="calendar-accordion-inner">
+              <div
+                className="touch-pan-y p-3.5 sm:p-4"
+                onTouchStart={handleCalTouchStart}
+                onTouchEnd={handleCalTouchEnd}
+              >
+                <div
+                  className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  aria-hidden="true"
+                >
+                  {weekdays.map((day) => (
+                    <div key={day} className="truncate py-1">
+                      {day}
+                    </div>
+                  ))}
+                </div>
+
+                <div
+                  key={`${viewYear}-${viewMonth}-${animSeq}`}
+                  className={`mt-1 grid grid-cols-7 gap-1 ${
+                    slideDir === 'next'
+                      ? 'animate-month-next'
+                      : slideDir === 'prev'
+                        ? 'animate-month-prev'
+                        : ''
+                  }`}
+                  role="grid"
+                  aria-label={monthLabel}
+                >
               {cells.map((cell) => {
                 const dayTrips = tripsByDate[cell.dateKey] ?? [];
                 const hasTrips = dayTrips.length > 0;
@@ -471,13 +642,17 @@ export function AdminOverviewPanel({
                     }
                     aria-pressed={isSelected}
                     aria-current={isToday ? 'date' : undefined}
-                    onClick={() => {
-                      setSelectedDateKey(cell.dateKey);
-                      if (!cell.inCurrentMonth) {
-                        setViewYear(cell.year);
-                        setViewMonth(cell.monthIndex);
-                      }
-                    }}
+                      onClick={() => {
+                        setSelectedDateKey(cell.dateKey);
+                        if (!cell.inCurrentMonth) {
+                          const isForward =
+                            cell.year * 12 + cell.monthIndex >= viewYear * 12 + viewMonth;
+                          setSlideDir(isForward ? 'next' : 'prev');
+                          setAnimSeq((n) => n + 1);
+                          setViewYear(cell.year);
+                          setViewMonth(cell.monthIndex);
+                        }
+                      }}
                     className={`pressable relative flex min-h-[42px] flex-col items-center justify-center rounded-xl text-xs font-semibold tabular-nums transition-colors ${
                       isSelected
                         ? 'bg-[#0B3C5D] font-bold text-white shadow-sm dark:bg-[#0A7EA4]'
@@ -519,6 +694,10 @@ export function AdminOverviewPanel({
                 );
               })}
             </div>
+
+            <p className="mt-2 text-center text-[10px] font-medium text-slate-400 dark:text-slate-500 sm:hidden">
+              {t('calendarSwipeHint')}
+            </p>
 
             {/* Selected Date Admin Operations Panel */}
             <div className="mt-3.5 border-t border-slate-100 pt-3 dark:border-sky-300/10">
@@ -572,7 +751,7 @@ export function AdminOverviewPanel({
                             <p className="flex items-center gap-1.5 font-display text-sm font-extrabold text-[#0B3C5D] dark:text-white">
                               <CountryFlag region={fac?.region} className="h-3.5 w-5 shrink-0" />
                               <span className="truncate">
-                                {(fac?.country || (fac ? regionLabel(fac.region) : trip.originCity))} → {t('destinationMyanmar')}
+                                {(fac?.country || (fac ? regionLabel(fac.region) : trip.originCity))} → {trip.destinationCity || t('destinationMyanmar')}
                               </span>
                             </p>
                             <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
@@ -665,6 +844,8 @@ export function AdminOverviewPanel({
                   })}
                 </ul>
               )}
+            </div>
+              </div>
             </div>
           </div>
         </section>
@@ -765,7 +946,8 @@ export function AdminOverviewPanel({
                             {fac.name}
                           </span>
                           <span className="font-mono text-[11px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
-                            {fac.currency} · 1 = {fac.mmkFxRate} MMK
+                            {fac.currency}
+                            {fac.currency !== 'MMK' ? ` · 1 = ${fac.mmkFxRate} MMK` : ''}
                           </span>
                         </div>
                         <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300">
@@ -850,7 +1032,7 @@ export function AdminOverviewPanel({
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <CountryFlag region={fac?.region} className="h-3.5 w-5 shrink-0" />
                           <span className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
-                            {(fac?.country || (fac ? regionLabel(fac.region) : trip.originCity))} → {t('destinationMyanmar')}
+                            {(fac?.country || (fac ? regionLabel(fac.region) : trip.originCity))} → {trip.destinationCity || t('destinationMyanmar')}
                           </span>
                           <span className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
                             {formatShortDate(trip.departureDate)}

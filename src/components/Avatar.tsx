@@ -73,31 +73,52 @@ export function AvatarPatternSVG({
   );
 }
 
-export function Avatar({ name, seed, presetIndex, size = 44, className = '' }: AvatarProps) {
+export function Avatar({
+  name,
+  seed,
+  avatarUrl,
+  presetIndex,
+  size = 44,
+  className = '',
+}: AvatarProps) {
+  const cleanAvatarUrl = (avatarUrl || '').trim();
   const diceBearSrc = getDiceBearAvatarUrl(seed || name || 'DropSwift');
-  const [imgFailed, setImgFailed] = useState(false);
+  const [primaryFailed, setPrimaryFailed] = useState(false);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
 
   useEffect(() => {
-    setImgFailed(false);
+    setPrimaryFailed(false);
+  }, [cleanAvatarUrl]);
+
+  useEffect(() => {
+    setFallbackFailed(false);
   }, [diceBearSrc]);
 
+  const usePrimaryPhoto = Boolean(cleanAvatarUrl) && !primaryFailed;
+  const activeSrc = usePrimaryPhoto ? cleanAvatarUrl : !fallbackFailed ? diceBearSrc : '';
   const dimensionStyle = { width: size, height: size };
 
-  if (!imgFailed) {
+  if (activeSrc) {
     return (
       <div
         style={dimensionStyle}
         className={`shrink-0 overflow-hidden rounded-full border border-[#0B3C5D]/15 bg-[#E9F5FA] dark:border-sky-300/25 dark:bg-[#132E47] ${className}`}
       >
         <img
-          src={diceBearSrc}
+          src={activeSrc}
           alt={`${name} avatar`}
           width={size}
           height={size}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => {
+            if (usePrimaryPhoto) {
+              setPrimaryFailed(true);
+            } else {
+              setFallbackFailed(true);
+            }
+          }}
           className="h-full w-full object-cover"
         />
       </div>

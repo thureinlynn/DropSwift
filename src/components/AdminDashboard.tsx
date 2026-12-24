@@ -78,7 +78,20 @@ interface AdminDashboardProps {
   onExit: () => void;
 }
 
-const REGION_OPTIONS: RegionCode[] = ['US', 'EU', 'JP', 'KR', 'SG', 'CN', 'TH'];
+const REGION_OPTIONS: RegionCode[] = ['US', 'EU', 'JP', 'KR', 'SG', 'CN', 'TH', 'MM'];
+const DESTINATION_PRESETS = [
+  'Myanmar',
+  'Yangon',
+  'Mandalay',
+  'Thailand',
+  'Bangkok',
+  'Singapore',
+  'Japan',
+  'South Korea',
+  'China',
+  'United States',
+  'Europe',
+];
 
 function AdminConsoleLogin({ onExit }: { onExit: () => void }) {
   const { currentUser, signInWithEmail, signInWithGoogle, signOut } = useApp();
@@ -441,7 +454,9 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       country: '',
       currency: defaultCurrency,
       mmkFxRate:
-        state.settings.customFxToMmk[defaultCurrency] || DEFAULT_FX_TO_MMK[defaultCurrency],
+        defaultCurrency === 'MMK'
+          ? 1
+          : state.settings.customFxToMmk[defaultCurrency] || DEFAULT_FX_TO_MMK[defaultCurrency],
       facilityAddress: '',
       pickupAddress: '',
       phone: '',
@@ -471,7 +486,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
         tripCode: autoCode,
         facilityId: firstFacility?.id || '',
         originCity: firstFacility?.city || '',
-        destinationCity: 'Yangon',
+        destinationCity: firstFacility?.region === 'MM' ? 'Thailand' : 'Myanmar',
         departureDate: departureIso,
         cutoffDate: computeDefaultCutoffDate(departureIso),
         estimatedDurationDays: '2–4 days',
@@ -641,7 +656,8 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                       <div className="min-w-0">
                         <p className="flex items-center gap-1.5 font-mono text-xs font-medium text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
                           <CountryFlag region={fac.region} className="h-3.5 w-5" />
-                          {fac.code} · {fac.currency} · 1 = {fac.mmkFxRate} MMK
+                          {fac.code} · {fac.currency}
+                          {fac.currency !== 'MMK' ? ` · 1 = ${fac.mmkFxRate} MMK` : ''}
                         </p>
                         <h3 className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100">{fac.name}</h3>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1745,9 +1761,12 @@ function FacilityEditorModal({
     return {
       ...facility,
       currency: regionCurrency,
-      mmkFxRate: hasMismatch
-        ? fxRates[regionCurrency] || DEFAULT_FX_TO_MMK[regionCurrency]
-        : facility.mmkFxRate,
+      mmkFxRate:
+        regionCurrency === 'MMK'
+          ? 1
+          : hasMismatch
+            ? fxRates[regionCurrency] || DEFAULT_FX_TO_MMK[regionCurrency]
+            : facility.mmkFxRate,
     };
   });
   const [facAddrLine1, setFacAddrLine1] = useState(() => splitAddressLines(facility.facilityAddress).line1);
@@ -1857,11 +1876,19 @@ function FacilityEditorModal({
               onChange={(e) => {
                 const nextRegion = e.target.value as RegionCode;
                 const nextCurrency = getCurrencyForRegion(nextRegion);
+                const prevDefaultCountry = regionLabel(draft.region).toLowerCase();
+                const shouldSyncCountry =
+                  !draft.country.trim() ||
+                  draft.country.trim().toLowerCase() === prevDefaultCountry;
                 setDraft({
                   ...draft,
                   region: nextRegion,
                   currency: nextCurrency,
-                  mmkFxRate: fxRates[nextCurrency] || DEFAULT_FX_TO_MMK[nextCurrency],
+                  country: shouldSyncCountry ? regionLabel(nextRegion) : draft.country,
+                  mmkFxRate:
+                    nextCurrency === 'MMK'
+                      ? 1
+                      : fxRates[nextCurrency] || DEFAULT_FX_TO_MMK[nextCurrency],
                 });
               }}
               className={fieldCls}
@@ -1923,14 +1950,23 @@ function FacilityEditorModal({
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('mmkFxRateLabel')}</label>
-            <input
-              type="number"
-              step="0.01"
-              required
-              value={draft.mmkFxRate}
-              onChange={(e) => setDraft({ ...draft, mmkFxRate: parseFloat(e.target.value) || 0 })}
-              className={`${fieldCls} font-mono tabular-nums`}
-            />
+            {draft.currency === 'MMK' ? (
+              <div
+                aria-readonly="true"
+                className={`${fieldCls} flex items-center bg-slate-50 font-mono text-xs font-medium text-slate-500 dark:bg-[#091A2A] dark:text-slate-400`}
+              >
+                {t('mmkLocalCurrencyHint')}
+              </div>
+            ) : (
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={draft.mmkFxRate}
+                onChange={(e) => setDraft({ ...draft, mmkFxRate: parseFloat(e.target.value) || 0 })}
+                className={`${fieldCls} font-mono tabular-nums`}
+              />
+            )}
           </div>
         </div>
         <div className="space-y-2.5 rounded-xl border border-[#0B3C5D]/20 bg-[#FAFDFE] p-3 dark:border-sky-300/20 dark:bg-[#091A2A]">
@@ -2369,9 +2405,11 @@ function StatusUpdateModal({
                     <p className="font-mono text-base font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
                       {formatMoney(totals.totalAmount, booking.currency)}
                     </p>
-                    <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                      ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
-                    </p>
+                    {booking.currency !== 'MMK' && (
+                      <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                        ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
+                      </p>
+                    )}
                   </div>
                 </div>
               </section>
@@ -2476,14 +2514,29 @@ function TripEditorModal({
 
   const handleFacilityChange = (facilityId: string) => {
     const fac = facilities.find((f) => f.id === facilityId);
-    setDraft((prev) => ({
-      ...prev,
-      facilityId,
-      originCity: fac?.city || prev.originCity,
-      tripCode: isNew
-        ? generateUniqueTripCode(fac, prev.departureDate, existingTrips, prev.id)
-        : prev.tripCode,
-    }));
+    setDraft((prev) => {
+      let nextDestination = prev.destinationCity;
+      if (isNew && fac) {
+        const lowerDest = prev.destinationCity.trim().toLowerCase();
+        if (fac.region === 'MM' && (!lowerDest || lowerDest === 'myanmar' || lowerDest === 'yangon')) {
+          nextDestination = 'Thailand';
+        } else if (
+          fac.region !== 'MM' &&
+          (!lowerDest || lowerDest === (fac.country || '').toLowerCase())
+        ) {
+          nextDestination = 'Myanmar';
+        }
+      }
+      return {
+        ...prev,
+        facilityId,
+        originCity: fac?.city || prev.originCity,
+        destinationCity: nextDestination,
+        tripCode: isNew
+          ? generateUniqueTripCode(fac, prev.departureDate, existingTrips, prev.id)
+          : prev.tripCode,
+      };
+    });
   };
 
   const handleDepartureDateChange = (dateStr: string) => {
@@ -2529,12 +2582,17 @@ function TripEditorModal({
     const computedStatus = isTripClosed(draft.status)
       ? draft.status
       : resolveEffectiveTripStatus({ status: 'scheduled', departureDate: draft.departureDate });
+    if (!draft.destinationCity.trim()) {
+      setError('Destination country or city is required.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await onSave({
         ...draft,
         status: computedStatus,
         originCity: draft.originCity.trim() || fac?.city || 'Origin',
+        destinationCity: draft.destinationCity.trim(),
       });
       if (!res.ok) {
         setError(res.error || 'Could not save trip.');
@@ -2667,14 +2725,35 @@ function TripEditorModal({
           </div>
         </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('estDurationLabel')}</label>
-          <input
-            value={draft.estimatedDurationDays}
-            onChange={(e) => setDraft({ ...draft, estimatedDurationDays: e.target.value })}
-            placeholder="e.g. 2–3 days"
-            className={fieldCls}
-          />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="trip-dest" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+              {t('destinationCountryLabel')}
+            </label>
+            <input
+              id="trip-dest"
+              list="dropswift-destination-presets"
+              required
+              value={draft.destinationCity}
+              onChange={(e) => setDraft({ ...draft, destinationCity: e.target.value })}
+              placeholder={t('destinationCountryPlaceholder')}
+              className={fieldCls}
+            />
+            <datalist id="dropswift-destination-presets">
+              {DESTINATION_PRESETS.map((preset) => (
+                <option key={preset} value={preset} />
+              ))}
+            </datalist>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">{t('estDurationLabel')}</label>
+            <input
+              value={draft.estimatedDurationDays}
+              onChange={(e) => setDraft({ ...draft, estimatedDurationDays: e.target.value })}
+              placeholder="e.g. 2–3 days"
+              className={fieldCls}
+            />
+          </div>
         </div>
 
         {/* Rate card items */}

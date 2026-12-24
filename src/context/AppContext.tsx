@@ -316,7 +316,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           provider,
         });
         if (!active) return;
-        setCurrentUser(profile);
+        const googlePhoto = fbUser.photoURL?.trim() || undefined;
+        setCurrentUser(
+          googlePhoto ? { ...profile, avatarUrl: googlePhoto } : profile,
+        );
       } catch (err) {
         console.error('Failed to hydrate user profile:', err);
         if (!active) return;
@@ -333,6 +336,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ? 'admin'
               : 'user',
           authProvider: provider,
+          ...(fbUser.photoURL ? { avatarUrl: fbUser.photoURL } : {}),
           avatarSeed: fbUser.uid,
           createdAt: new Date().toISOString(),
         });
@@ -380,7 +384,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [authReady, firebaseUser, isAdmin]);
 
   const usersForState = useMemo(() => {
-    if (isAdmin && allUsers.length > 0) return allUsers;
+    if (isAdmin && allUsers.length > 0) {
+      if (!currentUser?.avatarUrl) return allUsers;
+      return allUsers.map((u) =>
+        u.id === currentUser.id && !u.avatarUrl
+          ? { ...u, avatarUrl: currentUser.avatarUrl }
+          : u,
+      );
+    }
     return currentUser ? [currentUser] : [];
   }, [allUsers, currentUser, isAdmin]);
 
@@ -484,9 +495,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         emailVerified: cred.user.emailVerified,
         provider: 'google',
       });
+      const googlePhoto = cred.user.photoURL?.trim() || undefined;
+      const hydratedProfile = googlePhoto
+        ? { ...profile, avatarUrl: googlePhoto }
+        : profile;
       setFirebaseUser(cred.user);
-      setCurrentUser(profile);
-      return { ok: true, user: profile };
+      setCurrentUser(hydratedProfile);
+      return { ok: true, user: hydratedProfile };
     } catch (err) {
       return { ok: false, error: getFirebaseErrorMessage(err, 'Google sign-in failed.') };
     }
@@ -516,10 +531,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         emailVerified: refreshed.emailVerified,
         provider,
       });
-      setCurrentUser(profile);
+      const googlePhoto = refreshed.photoURL?.trim() || undefined;
+      const hydratedProfile = googlePhoto
+        ? { ...profile, avatarUrl: googlePhoto }
+        : profile;
+      setCurrentUser(hydratedProfile);
       return {
         ok: true,
-        user: profile,
+        user: hydratedProfile,
         needsVerification: !refreshed.emailVerified,
       };
     } catch (err) {
@@ -646,7 +665,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Recipient name and phone are required.' };
       }
 
-      const effectiveFx = settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
+      const effectiveFx =
+        facility.currency === 'MMK'
+          ? 1
+          : settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
       const totals = calculateBookingTotals(input.items, facility.currency, effectiveFx);
       const now = new Date().toISOString();
       const booking: PackageBooking = {
@@ -698,19 +720,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const regionCurrency = getCurrencyForRegion(facility.region);
         const safeFxRate =
-          Number.isFinite(facility.mmkFxRate) && facility.mmkFxRate > 0
-            ? facility.mmkFxRate
-            : DEFAULT_FX_TO_MMK[regionCurrency];
+          regionCurrency === 'MMK'
+            ? 1
+            : Number.isFinite(facility.mmkFxRate) && facility.mmkFxRate > 0
+              ? facility.mmkFxRate
+              : DEFAULT_FX_TO_MMK[regionCurrency];
         await upsertFacilityDoc({
           ...facility,
           currency: regionCurrency,
           mmkFxRate: safeFxRate,
         });
-        const nextFx = {
-          ...settings.customFxToMmk,
-          [regionCurrency]: safeFxRate,
-        };
-        await saveGlobalFxDoc(nextFx);
+        if (regionCurrency !== 'MMK') {
+          const nextFx = {
+            ...settings.customFxToMmk,
+            [regionCurrency]: safeFxRate,
+          };
+          await saveGlobalFxDoc(nextFx);
+        }
         return { ok: true };
       } catch (err) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save hub.') };

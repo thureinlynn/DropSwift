@@ -249,6 +249,7 @@ function DropSwiftShell() {
                   <Avatar
                     name={currentUser.name}
                     seed={currentUser.avatarSeed}
+                    avatarUrl={currentUser.avatarUrl}
                     presetIndex={currentUser.avatarPresetIndex}
                     size={28}
                   />

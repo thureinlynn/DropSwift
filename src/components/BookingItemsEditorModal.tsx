@@ -495,20 +495,8 @@ export function BookingItemsEditorModal({
 
               {/* Live Fee Breakdown (Admin) OR Pending Confirmation Notice (User) */}
               {isAdmin ? (
-                <section className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-sky-300/15 dark:bg-[#112A42]">
-                  <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                    <span>{t('subtotalCurrency', { currency: booking.currency })}</span>
-                    <span className="font-mono tabular-nums">
-                      {formatMoney(totals.subtotal, booking.currency)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-600 dark:text-slate-300">
-                    <span>{t('handlingDocFee')}</span>
-                    <span className="font-mono tabular-nums">
-                      {formatMoney(totals.handlingFee, booking.currency)}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between border-t border-slate-100 pt-2 text-sm dark:border-sky-300/10">
+                <section className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-sky-300/15 dark:bg-[#112A42]">
+                  <div className="flex items-baseline justify-between text-sm">
                     <span className="font-bold text-slate-900 dark:text-slate-100">
                       {t('totalLabel')} ({booking.currency})
                     </span>
@@ -516,9 +504,11 @@ export function BookingItemsEditorModal({
                       <p className="font-mono font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
                         {formatMoney(totals.totalAmount, booking.currency)}
                       </p>
-                      <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                        ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
-                      </p>
+                      {booking.currency !== 'MMK' && (
+                        <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                          ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </section>

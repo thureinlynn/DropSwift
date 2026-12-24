@@ -21,7 +21,7 @@ export const SUPPORTED_NATIVE_CURRENCIES: Exclude<CurrencyCode, 'MMK'>[] = [
   'THB',
 ];
 
-export const REGION_CURRENCY_MAP: Record<RegionCode, Exclude<CurrencyCode, 'MMK'>> = {
+export const REGION_CURRENCY_MAP: Record<RegionCode, CurrencyCode> = {
   US: 'USD',
   EU: 'EUR',
   JP: 'JPY',
@@ -29,6 +29,7 @@ export const REGION_CURRENCY_MAP: Record<RegionCode, Exclude<CurrencyCode, 'MMK'
   SG: 'SGD',
   CN: 'CNY',
   TH: 'THB',
+  MM: 'MMK',
 };
 
 export const DEFAULT_FX_TO_MMK: Record<Exclude<CurrencyCode, 'MMK'>, number> = {
@@ -41,12 +42,22 @@ export const DEFAULT_FX_TO_MMK: Record<Exclude<CurrencyCode, 'MMK'>, number> = {
   THB: 130,
 };
 
-export function getCurrencyForRegion(region: RegionCode): Exclude<CurrencyCode, 'MMK'> {
+export function getCurrencyForRegion(region: RegionCode): CurrencyCode {
   return REGION_CURRENCY_MAP[region] || 'THB';
 }
 
 export function getDefaultFxForRegion(region: RegionCode): number {
-  return DEFAULT_FX_TO_MMK[getCurrencyForRegion(region)];
+  const cur = getCurrencyForRegion(region);
+  return cur === 'MMK' ? 1 : DEFAULT_FX_TO_MMK[cur];
+}
+
+export function getEffectiveFxRate(
+  currency: CurrencyCode,
+  customFxToMmk: Record<Exclude<CurrencyCode, 'MMK'>, number>,
+  fallbackFx?: number,
+): number {
+  if (currency === 'MMK') return 1;
+  return customFxToMmk[currency] || fallbackFx || DEFAULT_FX_TO_MMK[currency];
 }
 
 export function formatMoney(amount: number, currency: CurrencyCode): string {
@@ -67,10 +78,12 @@ export function formatMoney(amount: number, currency: CurrencyCode): string {
 
 export function convertToMmk(
   amount: number,
-  fromCurrency: Exclude<CurrencyCode, 'MMK'>,
+  fromCurrency: CurrencyCode,
   fxRateToMmk: number,
 ): number {
-  if (!Number.isFinite(amount) || !Number.isFinite(fxRateToMmk) || fxRateToMmk <= 0) {
+  if (!Number.isFinite(amount)) return 0;
+  if (fromCurrency === 'MMK') return Math.round(amount);
+  if (!Number.isFinite(fxRateToMmk) || fxRateToMmk <= 0) {
     return 0;
   }
   return Math.round(amount * fxRateToMmk);
@@ -78,7 +91,7 @@ export function convertToMmk(
 
 export function convertAmount(
   amount: number,
-  fromCurrency: Exclude<CurrencyCode, 'MMK'>,
+  fromCurrency: CurrencyCode,
   toCurrency: CurrencyCode,
   fxMap: Record<Exclude<CurrencyCode, 'MMK'>, number>,
   overrideFromFx?: number,
@@ -86,7 +99,12 @@ export function convertAmount(
   if (fromCurrency === toCurrency) {
     return amount;
   }
-  const fromRate = overrideFromFx && overrideFromFx > 0 ? overrideFromFx : fxMap[fromCurrency];
+  const fromRate =
+    fromCurrency === 'MMK'
+      ? 1
+      : overrideFromFx && overrideFromFx > 0
+        ? overrideFromFx
+        : fxMap[fromCurrency];
   const mmkValue = amount * fromRate;
   if (toCurrency === 'MMK') {
     return Math.round(mmkValue);
@@ -100,11 +118,11 @@ export function convertAmount(
 
 export function formatPricePair(
   amount: number,
-  nativeCurrency: Exclude<CurrencyCode, 'MMK'>,
+  nativeCurrency: CurrencyCode,
   nativeFxToMmk: number,
   settings: AppSettings,
 ): { primary: string; mmkEquivalent: string | null } {
-  const effectiveFx = settings.customFxToMmk[nativeCurrency] || nativeFxToMmk;
+  const effectiveFx = getEffectiveFxRate(nativeCurrency, settings.customFxToMmk, nativeFxToMmk);
   if (settings.displayCurrency !== 'NATIVE' && settings.displayCurrency !== nativeCurrency) {
     const converted = convertAmount(
       amount,
@@ -121,8 +139,9 @@ export function formatPricePair(
   }
   return {
     primary: formatMoney(amount, nativeCurrency),
-    mmkEquivalent: settings.showMmkEquivalent
-      ? `≈ ${formatMoney(convertToMmk(amount, nativeCurrency, effectiveFx), 'MMK')}`
-      : null,
+    mmkEquivalent:
+      settings.showMmkEquivalent && nativeCurrency !== 'MMK'
+        ? `≈ ${formatMoney(convertToMmk(amount, nativeCurrency, effectiveFx), 'MMK')}`
+        : null,
   };
 }

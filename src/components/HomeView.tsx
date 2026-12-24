@@ -26,6 +26,7 @@ import { formatPricePair } from '../utils/currency';
 const REGION_FILTERS: ('ALL' | RegionCode)[] = [
   'ALL',
   'TH',
+  'MM',
   'SG',
   'CN',
   'JP',
@@ -302,10 +303,10 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
 
                           <div className="min-w-0 text-right">
                             <p className="truncate font-display text-lg font-extrabold leading-tight tracking-tight text-[#0B3C5D] dark:text-white sm:text-xl">
-                              {t('destinationMyanmar')}
+                              {trip.destinationCity || t('destinationMyanmar')}
                             </p>
                             <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              {trip.destinationCity}
+                              {trip.destinationCity ? '' : t('destinationMyanmar')}
                             </p>
                           </div>
                         </div>
@@ -343,10 +344,12 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                           </div>
 
                           {rateDisplay && lowestRate && (
-                            <p className="mt-1 font-mono text-xs text-[#0B3C5D] tabular-nums dark:text-slate-200">
-                              {t('fromRate')} <strong className="font-bold">{rateDisplay.primary}</strong>/{lowestRate.unit}
+                            <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5 font-mono text-xs text-[#0B3C5D] tabular-nums dark:text-slate-200">
+                              <span className="whitespace-nowrap">
+                                {t('fromRate')} <strong className="font-bold">{rateDisplay.primary}</strong>/{lowestRate.unit}
+                              </span>
                               {rateDisplay.mmkEquivalent && (
-                                <span className="ml-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                <span className="whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400">
                                   ({rateDisplay.mmkEquivalent})
                                 </span>
                               )}
@@ -401,7 +404,7 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                     {activeTrip.tripCode} · {activeFacility.currency}
                   </p>
                   <h2 id="trip-detail-title" className="mt-0.5 font-display text-xl font-extrabold">
-                    {activeFacility.country || regionLabel(activeFacility.region)} → {t('destinationMyanmar')}
+                    {activeFacility.country || regionLabel(activeFacility.region)} → {activeTrip.destinationCity || t('destinationMyanmar')}
                   </h2>
                   <p className="mt-0.5 text-xs text-sky-100/90">
                     {activeTrip.originCity} → {activeTrip.destinationCity} · {t('departsPrefix')}{' '}
@@ -443,9 +446,11 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                   <h3 className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
                     {t('itemTypeRateCard')}
                   </h3>
-                  <span className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                    1 {activeFacility.currency} = {state.settings.customFxToMmk[activeFacility.currency] || activeFacility.mmkFxRate} MMK
-                  </span>
+                  {activeFacility.currency !== 'MMK' && (
+                    <span className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                      1 {activeFacility.currency} = {state.settings.customFxToMmk[activeFacility.currency] || activeFacility.mmkFxRate} MMK
+                    </span>
+                  )}
                 </div>
                 <div className="mt-2 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-700 dark:bg-[#091A2A]">
                   {activeTrip.rateCard.map((rate) => {

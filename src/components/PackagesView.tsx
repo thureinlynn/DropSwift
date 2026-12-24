@@ -90,19 +90,8 @@ export function PackagesView({
     const facility = facilitiesById[selectedBooking.facilityId];
     const originCountry =
       facility?.country || (facility ? regionLabel(facility.region) : trip?.originCity || 'Origin');
+    const destinationLabel = trip?.destinationCity || t('destinationMyanmar');
     const confirmed = isPricingConfirmed(selectedBooking);
-    const subtotalPair = formatPricePair(
-      selectedBooking.subtotal,
-      selectedBooking.currency,
-      selectedBooking.mmkFxRateSnapshot,
-      state.settings,
-    );
-    const feePair = formatPricePair(
-      selectedBooking.handlingFee,
-      selectedBooking.currency,
-      selectedBooking.mmkFxRateSnapshot,
-      state.settings,
-    );
     const totalPair = formatPricePair(
       selectedBooking.totalAmount,
       selectedBooking.currency,
@@ -149,7 +138,7 @@ export function PackagesView({
                     {selectedBooking.trackingCode}
                   </p>
                   <h1 className="mt-1 font-display text-xl font-extrabold tracking-tight sm:text-2xl">
-                    {originCountry} → {t('destinationMyanmar')}
+                    {originCountry} → {destinationLabel}
                   </h1>
                   <p className="text-xs text-sky-100">
                     {facility?.city || trip?.originCity || 'Origin'} · {trip?.tripCode || '—'}
@@ -433,15 +422,7 @@ export function PackagesView({
                     )}
                   </div>
 
-                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                    <span>{t('subtotal')}</span>
-                    <span className="font-mono tabular-nums">{subtotalPair.primary}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                    <span>{t('handlingFee')}</span>
-                    <span className="font-mono tabular-nums">{feePair.primary}</span>
-                  </div>
-                  <div className="flex items-baseline justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+                  <div className="flex items-baseline justify-between pt-1">
                     <span className="font-bold text-[#0B3C5D] dark:text-slate-100">
                       {t('confirmedDueLabel')} ({selectedBooking.currency})
                     </span>
@@ -449,7 +430,7 @@ export function PackagesView({
                       <p className="font-mono text-base font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
                         {totalPair.primary}
                       </p>
-                      {state.settings.showMmkEquivalent && (
+                      {state.settings.showMmkEquivalent && selectedBooking.currency !== 'MMK' && (
                         <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
                           ≈ {formatMoney(selectedBooking.totalMmkSnapshot, 'MMK')} {t('snapshotSuffix')}
                         </p>
@@ -594,7 +575,7 @@ export function PackagesView({
                       <p className="flex items-center gap-1.5 truncate font-display text-base font-extrabold text-[#0B3C5D] dark:text-white">
                         <span className="truncate">{originCountry}</span>
                         <Plane className="h-3.5 w-3.5 shrink-0 text-[#F26430]" aria-hidden="true" />
-                        <span className="truncate">{t('destinationMyanmar')}</span>
+                        <span className="truncate">{trip?.destinationCity || t('destinationMyanmar')}</span>
                       </p>
                       <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
                         {booking.items.length}{' '}

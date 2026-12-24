@@ -26,6 +26,7 @@ const EN = {
   regionKR: 'South Korea',
   regionUS: 'United States',
   regionEU: 'Europe',
+  regionMM: 'Myanmar',
   destinationMyanmar: 'Myanmar',
 
   // Trip status & Days
@@ -71,6 +72,10 @@ const EN = {
   calendarOpenLegend: 'Open',
   calendarClosingLegend: 'Closing soon',
   calendarDepartedLegend: 'Departed',
+  calendarMinimize: 'Minimize calendar',
+  calendarExpand: 'Expand calendar',
+  calendarSwipeHint: 'Swipe left or right to change month',
+  calendarMiniNoUpcoming: 'No upcoming trips',
   featuredHubDesk: 'Featured Hub Desk',
   dropOffLabel: 'Drop-off:',
   yangonPickupLabel: 'Yangon Pickup:',
@@ -390,6 +395,7 @@ const EN = {
   countryLabel: 'Country',
   nativeCurrency: 'Native Currency',
   mmkFxRateLabel: 'MMK FX Rate',
+  mmkLocalCurrencyHint: 'Local currency (1 MMK = 1 MMK)',
   facilityAddressLabel: 'Facility Address',
   facilityAddressSeriousHint: 'Critical: Customers copy this exact address verbatim to drop off or ship parcels.',
   addressLine1Label: 'Address Line 1',
@@ -412,6 +418,8 @@ const EN = {
   tripCodeFormatHint: 'Format: HUB-YYMMDD-NN',
   tripCodeLockedHint: 'Locked after creation',
   facilityLabel: 'Facility',
+  destinationCountryLabel: 'Destination Country / City',
+  destinationCountryPlaceholder: 'e.g. Myanmar, Thailand, Singapore',
   departureDateLabel: 'Departure Date',
   estDurationLabel: 'Est. Duration',
   autoStatusLabel: 'Status (Auto)',
@@ -471,6 +479,7 @@ const MY: Record<TranslationKey, string> = {
   regionKR: 'ကိုရီးယား',
   regionUS: 'အမေရိကန်',
   regionEU: 'ဥရောပ',
+  regionMM: 'မြန်မာ',
   destinationMyanmar: 'မြန်မာ',
 
   // Trip status & Days
@@ -516,6 +525,10 @@ const MY: Record<TranslationKey, string> = {
   calendarOpenLegend: 'ဖွင့်ထား',
   calendarClosingLegend: 'ပိတ်ရန်နီး',
   calendarDepartedLegend: 'ထွက်ခွာပြီး',
+  calendarMinimize: 'ပြက္ခဒိန်ကို သိမ်းမည်',
+  calendarExpand: 'ပြက္ခဒိန်ကို ဖြန့်မည်',
+  calendarSwipeHint: 'လပြောင်းရန် ဘယ်/ညာ ပွတ်ဆွဲပါ',
+  calendarMiniNoUpcoming: 'လာမည့်ခရီးစဉ် မရှိသေးပါ',
   featuredHubDesk: 'အဓိက ကုန်တင်စခန်း',
   dropOffLabel: 'ပစ္စည်းပို့ရန်:',
   yangonPickupLabel: 'ရန်ကုန် ထုတ်ယူရန်:',
@@ -835,6 +848,7 @@ const MY: Record<TranslationKey, string> = {
   countryLabel: 'နိုင်ငံ',
   nativeCurrency: 'မူရင်းငွေကြေး',
   mmkFxRateLabel: 'MMK ငွေလဲနှုန်း',
+  mmkLocalCurrencyHint: 'ပြည်တွင်းငွေကြေး (1 MMK = 1 MMK)',
   facilityAddressLabel: 'စခန်းလိပ်စာ',
   facilityAddressSeriousHint: 'အရေးကြီး: ဖောက်သည်များ ပစ္စည်းပို့ရန် ဤလိပ်စာကို အတိအကျ ကူးယူအသုံးပြုပါသည်။',
   addressLine1Label: 'လိပ်စာ (စာကြောင်း ၁)',
@@ -857,6 +871,8 @@ const MY: Record<TranslationKey, string> = {
   tripCodeFormatHint: 'ပုံစံ: HUB-YYMMDD-NN',
   tripCodeLockedHint: 'ဖန်တီးပြီးနောက် ပြင်၍မရပါ',
   facilityLabel: 'စခန်း',
+  destinationCountryLabel: 'ဦးတည်ရာ နိုင်ငံ / မြို့',
+  destinationCountryPlaceholder: 'ဥပမာ - မြန်မာ၊ ထိုင်း၊ စင်ကာပူ',
   departureDateLabel: 'ထွက်ခွာမည့်ရက်',
   estDurationLabel: 'ခန့်မှန်း ကြာချိန်',
   autoStatusLabel: 'အခြေအနေ (အလိုအလျောက်)',
@@ -921,6 +937,7 @@ export function useI18n() {
       KR: 'regionKR',
       US: 'regionUS',
       EU: 'regionEU',
+      MM: 'regionMM',
     };
     return t(map[code]);
   };

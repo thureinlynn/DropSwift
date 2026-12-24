@@ -150,6 +150,7 @@ export function ProfileView({
                 <Avatar
                   name={currentUser.name}
                   seed={currentUser.avatarSeed}
+                  avatarUrl={currentUser.avatarUrl}
                   presetIndex={currentUser.avatarPresetIndex}
                   size={68}
                   className="border-2 border-white/85 bg-white shadow-xs"
@@ -542,12 +543,14 @@ export function ProfileView({
                     {receiptBooking.recipientName}
                   </p>
                 </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">{t('fxSnapshot')}</span>
-                  <p className="font-mono text-slate-800 tabular-nums dark:text-slate-200">
-                    1 {receiptBooking.currency} = {receiptBooking.mmkFxRateSnapshot} MMK
-                  </p>
-                </div>
+                {receiptBooking.currency !== 'MMK' && (
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">{t('fxSnapshot')}</span>
+                    <p className="font-mono text-slate-800 tabular-nums dark:text-slate-200">
+                      1 {receiptBooking.currency} = {receiptBooking.mmkFxRateSnapshot} MMK
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
@@ -579,30 +582,20 @@ export function ProfileView({
                       </span>
                     </div>
                   )}
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                    <span>{t('subtotal')}</span>
-                    <span className="font-mono tabular-nums">
-                      {formatMoney(receiptBooking.subtotal, receiptBooking.currency)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                    <span>{t('handlingFee')}</span>
-                    <span className="font-mono tabular-nums">
-                      {formatMoney(receiptBooking.handlingFee, receiptBooking.currency)}
-                    </span>
-                  </div>
                   <div className="flex justify-between pt-1 text-sm font-extrabold text-[#0B3C5D] dark:text-white">
                     <span>{t('confirmedDueLabel')}</span>
                     <span className="font-mono text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
                       {formatMoney(receiptBooking.totalAmount, receiptBooking.currency)}
                     </span>
                   </div>
-                  <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>{t('mmkEquivSnapshot')}</span>
-                    <span className="font-mono tabular-nums">
-                      {formatMoney(receiptBooking.totalMmkSnapshot, 'MMK')}
-                    </span>
-                  </div>
+                  {receiptBooking.currency !== 'MMK' && (
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>{t('mmkEquivSnapshot')}</span>
+                      <span className="font-mono tabular-nums">
+                        {formatMoney(receiptBooking.totalMmkSnapshot, 'MMK')}
+                      </span>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 p-2.5 text-[11px] text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/30 dark:text-amber-200">

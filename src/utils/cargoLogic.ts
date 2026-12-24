@@ -193,23 +193,10 @@ export function calculatePackageItemLineTotal(
 }
 
 export function calculateHandlingFee(
-  subtotal: number,
-  currency: Facility['currency'],
+  _subtotal: number,
+  _currency: Facility['currency'],
 ): number {
-  if (subtotal <= 0) return 0;
-  const basePercent = subtotal * 0.04;
-  const minByCurrency: Record<Facility['currency'], number> = {
-    USD: 3,
-    EUR: 3,
-    JPY: 400,
-    KRW: 4000,
-    SGD: 4,
-    CNY: 20,
-    THB: 100,
-  };
-  const fee = Math.max(basePercent, minByCurrency[currency]);
-  const zeroDecimal = currency === 'JPY' || currency === 'KRW' || currency === 'THB';
-  return zeroDecimal ? Math.round(fee) : Number(fee.toFixed(2));
+  return 0;
 }
 
 export function calculateBookingTotals(
@@ -222,11 +209,12 @@ export function calculateBookingTotals(
   totalAmount: number;
   totalMmkSnapshot: number;
 } {
-  const subtotal = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
-  const handlingFee = calculateHandlingFee(subtotal, currency);
-  const zeroDecimal = currency === 'JPY' || currency === 'KRW' || currency === 'THB';
-  const rawTotal = subtotal + handlingFee;
-  const totalAmount = zeroDecimal ? Math.round(rawTotal) : Number(rawTotal.toFixed(2));
+  const rawSubtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
+  const zeroDecimal =
+    currency === 'JPY' || currency === 'KRW' || currency === 'THB' || currency === 'MMK';
+  const subtotal = zeroDecimal ? Math.round(rawSubtotal) : Number(rawSubtotal.toFixed(2));
+  const handlingFee = 0;
+  const totalAmount = subtotal;
   const totalMmkSnapshot = convertToMmk(totalAmount, currency, mmkFxRate);
   return {
     subtotal,
