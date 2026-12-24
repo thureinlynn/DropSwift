@@ -234,6 +234,145 @@ html.dark .desktop-air-grid {
   transform: scale(0.988);
 }
 
+@keyframes botHoverBob {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg) scale(1);
+  }
+  25% {
+    transform: translateY(-5px) rotate(1.5deg) scale(1.015);
+  }
+  50% {
+    transform: translateY(-8px) rotate(2.5deg) scale(1.02);
+  }
+  75% {
+    transform: translateY(-3px) rotate(-1deg) scale(1.005);
+  }
+}
+
+@keyframes botThinkWobble {
+  0%, 100% {
+    transform: translateY(-2px) rotate(-6deg) scale(1.03);
+  }
+  50% {
+    transform: translateY(-7px) rotate(6deg) scale(1.05);
+  }
+}
+
+@keyframes botShadowBreathe {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+    opacity: 0.34;
+  }
+  50% {
+    transform: scaleX(0.72) scaleY(0.8);
+    opacity: 0.16;
+  }
+}
+
+@keyframes botThrusterPulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.85;
+  }
+}
+
+@keyframes botSparkleTwinkle {
+  0%, 100% {
+    transform: scale(0.4) rotate(0deg);
+    opacity: 0;
+  }
+  50% {
+    transform: scale(1.15) rotate(90deg);
+    opacity: 1;
+  }
+}
+
+@keyframes aiDrawerSlide {
+  from {
+    transform: translateY(28px) scale(0.98);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes aiSidePanelSlide {
+  from {
+    transform: translateX(36px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes aiPulseRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+.animate-bot-hover {
+  animation: botHoverBob 3.4s ease-in-out infinite;
+  transform-origin: center 22%;
+  will-change: transform;
+}
+
+.animate-bot-thinking {
+  animation: botThinkWobble 0.95s ease-in-out infinite;
+  transform-origin: center 25%;
+  will-change: transform;
+}
+
+.animate-bot-shadow {
+  animation: botShadowBreathe 3.4s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.animate-bot-thruster {
+  animation: botThrusterPulse 1.6s ease-in-out infinite;
+}
+
+.animate-bot-sparkle-1 {
+  animation: botSparkleTwinkle 2.4s ease-in-out infinite;
+}
+
+.animate-bot-sparkle-2 {
+  animation: botSparkleTwinkle 2.9s ease-in-out 0.9s infinite;
+}
+
+.animate-bot-sparkle-3 {
+  animation: botSparkleTwinkle 3.2s ease-in-out 1.6s infinite;
+}
+
+.animate-ai-drawer {
+  animation: aiDrawerSlide 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-ai-panel {
+  animation: aiSidePanelSlide 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-ai-ring {
+  animation: aiPulseRing 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
 .trip-grid-item {
   content-visibility: auto;
   contain-intrinsic-size: auto 215px;
@@ -246,7 +385,17 @@ html.dark .desktop-air-grid {
   .animate-view-enter,
   .animate-month-next,
   .animate-month-prev,
-  .animate-mini-strip {
+  .animate-mini-strip,
+  .animate-bot-hover,
+  .animate-bot-thinking,
+  .animate-bot-shadow,
+  .animate-bot-thruster,
+  .animate-bot-sparkle-1,
+  .animate-bot-sparkle-2,
+  .animate-bot-sparkle-3,
+  .animate-ai-drawer,
+  .animate-ai-panel,
+  .animate-ai-ring {
     animation: none;
   }
 

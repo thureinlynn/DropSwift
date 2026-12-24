@@ -30,6 +30,7 @@ import { CountryFlag } from './CountryFlag';
 import { ModalPortal } from './ModalPortal';
 import { BookingItemsEditorModal } from './BookingItemsEditorModal';
 import { AdminOverviewPanel } from './AdminOverviewPanel';
+import { AiAssistantDrawer } from './AiAssistantDrawer';
 import type {
   CurrencyCode,
   Facility,
@@ -1689,6 +1690,21 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           }}
         />
       )}
+      {/* Admin Ops DropSwift AI Side Panel (Desktop) / Slide-up Drawer (Mobile) */}
+      <AiAssistantDrawer
+        variant="admin"
+        onNavigateTab={(tab) => {
+          if (tab === 'home' || tab === 'package' || tab === 'profile') {
+            onExit();
+          } else if (tab === 'admin') {
+            setActiveTab('overview');
+          }
+        }}
+        onViewPackage={(trackingCode) => {
+          setBookingSearch(trackingCode);
+          setActiveTab('bookings');
+        }}
+      />
     </div>
   );
 }

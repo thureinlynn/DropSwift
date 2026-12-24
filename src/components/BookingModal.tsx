@@ -11,6 +11,11 @@ import { ModalPortal } from './ModalPortal';
 interface BookingModalProps {
   trip: ShipmentTrip | null;
   facility: Facility | null;
+  initialDraftItems?: Array<{
+    rateCardItemId: string;
+    quantity: number;
+    description?: string;
+  }>;
   onClose: () => void;
   onBooked: (trackingCode: string) => void;
 }
@@ -22,21 +27,40 @@ interface DraftLine {
   description: string;
 }
 
-export function BookingModal({ trip, facility, onClose, onBooked }: BookingModalProps) {
+export function BookingModal({
+  trip,
+  facility,
+  initialDraftItems,
+  onClose,
+  onBooked,
+}: BookingModalProps) {
   const { currentUser, createBooking } = useApp();
   const { t } = useI18n();
 
   const [recipientName, setRecipientName] = useState(currentUser?.name || '');
   const [recipientPhone, setRecipientPhone] = useState(currentUser?.phone || '');
   const [deliveryNotes, setDeliveryNotes] = useState('');
-  const [lines, setLines] = useState<DraftLine[]>(() => [
-    {
-      key: `line-${Date.now()}`,
-      rateCardItemId: trip?.rateCard[0]?.id || '',
-      quantity: '1',
-      description: '',
-    },
-  ]);
+  const [lines, setLines] = useState<DraftLine[]>(() => {
+    if (initialDraftItems && initialDraftItems.length > 0) {
+      return initialDraftItems.map((item, idx) => ({
+        key: `line-${Date.now()}-${idx}`,
+        rateCardItemId:
+          trip?.rateCard.some((r) => r.id === item.rateCardItemId)
+            ? item.rateCardItemId
+            : trip?.rateCard[0]?.id || '',
+        quantity: String(item.quantity > 0 ? item.quantity : 1),
+        description: item.description || '',
+      }));
+    }
+    return [
+      {
+        key: `line-${Date.now()}`,
+        rateCardItemId: trip?.rateCard[0]?.id || '',
+        quantity: '1',
+        description: '',
+      },
+    ];
+  });
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 

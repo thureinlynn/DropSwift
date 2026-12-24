@@ -8,7 +8,12 @@ import { AppProvider, useApp } from './context/AppContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useI18n } from './i18n/translations';
+import { consumePendingAiDraft, type AiBookingDraftCard, type AiTabTarget } from './lib/aiAssistant';
 import type { Facility, ShipmentTrip } from './types/domain';
+
+const AiAssistantDrawer = lazy(() =>
+  import('./components/AiAssistantDrawer').then((m) => ({ default: m.AiAssistantDrawer })),
+);
 
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
@@ -35,10 +40,11 @@ const SettingsView = lazy(() =>
 type Tab = 'home' | 'packages' | 'profile' | 'settings';
 
 interface PendingAction {
-  type: 'tab' | 'book';
+  type: 'tab' | 'book' | 'draft';
   tab?: Tab;
   trip?: ShipmentTrip;
   facility?: Facility;
+  draft?: AiBookingDraftCard;
 }
 
 function isAdminPath(): boolean {
@@ -57,7 +63,7 @@ function ViewFallback() {
 }
 
 function DropSwiftShell() {
-  const { isReady, currentUser } = useApp();
+  const { isReady, currentUser, state, facilitiesById } = useApp();
   const { t } = useI18n();
   const isOnline = useOnlineStatus();
   const pwa = usePWAInstall();
@@ -72,6 +78,7 @@ function DropSwiftShell() {
   const [bookingTarget, setBookingTarget] = useState<{
     trip: ShipmentTrip;
     facility: Facility;
+    draftItems?: AiBookingDraftCard['items'];
   } | null>(null);
   const [confirmationToast, setConfirmationToast] = useState<string | null>(null);
   const [newlyBookedCode, setNewlyBookedCode] = useState<string | null>(null);
@@ -151,12 +158,67 @@ function DropSwiftShell() {
   const handleAuthSuccess = () => {
     const action = pendingAction;
     setPendingAction(null);
-    if (!action) return;
+    if (!action) {
+      const savedDraft = consumePendingAiDraft();
+      if (savedDraft) {
+        const trip = state.trips.find((tr) => tr.id === savedDraft.tripId);
+        const facility = facilitiesById[savedDraft.facilityId];
+        if (trip && facility) {
+          setBookingTarget({ trip, facility, draftItems: savedDraft.items });
+        }
+      }
+      return;
+    }
     if (action.type === 'tab' && action.tab) {
       setActiveTab(action.tab);
     } else if (action.type === 'book' && action.trip && action.facility) {
       setBookingTarget({ trip: action.trip, facility: action.facility });
+    } else if (action.type === 'draft' && action.draft) {
+      consumePendingAiDraft();
+      const trip = state.trips.find((tr) => tr.id === action.draft!.tripId);
+      const facility = facilitiesById[action.draft.facilityId];
+      if (trip && facility) {
+        setBookingTarget({ trip, facility, draftItems: action.draft.items });
+      }
     }
+  };
+
+  const handleAiNavigate = (tab: AiTabTarget) => {
+    if (tab === 'admin') {
+      if (currentUser?.role === 'admin') {
+        enterAdminPortal();
+      }
+      return;
+    }
+    const mapped: Tab = tab === 'package' ? 'packages' : tab;
+    handleTabClick(mapped);
+  };
+
+  const handleAiOpenAuth = (
+    reason: string,
+    afterAuth?: { type: 'tab'; tab: AiTabTarget } | { type: 'draft'; draft: AiBookingDraftCard },
+  ) => {
+    setAuthReason(reason);
+    if (afterAuth?.type === 'draft') {
+      setPendingAction({ type: 'draft', draft: afterAuth.draft });
+    } else if (afterAuth?.type === 'tab' && afterAuth.tab !== 'admin') {
+      setPendingAction({
+        type: 'tab',
+        tab: afterAuth.tab === 'package' ? 'packages' : afterAuth.tab,
+      });
+    }
+    setAuthModalOpen(true);
+  };
+
+  const handleAiViewPackage = (trackingCode: string) => {
+    if (!currentUser) {
+      setAuthReason(t('authReasonPackages'));
+      setPendingAction({ type: 'tab', tab: 'packages' });
+      setAuthModalOpen(true);
+      return;
+    }
+    setNewlyBookedCode(trackingCode);
+    setActiveTab('packages');
   };
 
   const handleBooked = (trackingCode: string) => {
@@ -382,9 +444,10 @@ function DropSwiftShell() {
       {bookingTarget && (
         <Suspense fallback={null}>
           <BookingModal
-            key={`${bookingTarget.trip.id}-${currentUser?.id || 'guest'}`}
+            key={`${bookingTarget.trip.id}-${currentUser?.id || 'guest'}-${bookingTarget.draftItems?.length || 0}`}
             trip={bookingTarget.trip}
             facility={bookingTarget.facility}
+            initialDraftItems={bookingTarget.draftItems}
             onClose={() => setBookingTarget(null)}
             onBooked={handleBooked}
           />
@@ -402,6 +465,20 @@ function DropSwiftShell() {
           />
         </Suspense>
       )}
+
+      {/* Floating DropSwift AI Assistant */}
+      <Suspense fallback={null}>
+        <AiAssistantDrawer
+          variant="customer"
+          onNavigateTab={handleAiNavigate}
+          onOpenAuth={handleAiOpenAuth}
+          onOpenBookingForm={(trip, facility, draft) =>
+            setBookingTarget({ trip, facility, draftItems: draft?.items })
+          }
+          onViewPackage={handleAiViewPackage}
+          onBookingCreated={handleBooked}
+        />
+      </Suspense>
     </div>
   );
 }
