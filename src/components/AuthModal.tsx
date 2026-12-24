@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
@@ -8,20 +8,34 @@ import { ModalPortal } from './ModalPortal';
 interface AuthModalProps {
   isOpen: boolean;
   reason?: string;
+  initialMode?: 'signin' | 'signup';
   onClose: () => void;
   onSuccess?: () => void;
 }
 
-export function AuthModal({ isOpen, reason, onClose, onSuccess }: AuthModalProps) {
+export function AuthModal({
+  isOpen,
+  reason,
+  initialMode = 'signin',
+  onClose,
+  onSuccess,
+}: AuthModalProps) {
   const { signInWithEmail, signUpWithEmail, signInWithGoogle } = useApp();
   const { t } = useI18n();
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setError(null);
+    }
+  }, [isOpen, initialMode]);
 
   if (!isOpen) return null;
 

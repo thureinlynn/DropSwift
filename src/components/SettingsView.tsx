@@ -1,4 +1,4 @@
-import { Check, Coins, Download, Globe, Moon, Sun } from 'lucide-react';
+import { Check, Coins, Cookie, Download, Globe, HelpCircle, Moon, Sun } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
 import type { AppLanguage, AppTheme } from '../types/domain';
@@ -6,9 +6,16 @@ import type { AppLanguage, AppTheme } from '../types/domain';
 interface SettingsViewProps {
   onTriggerInstall: () => void;
   isAppInstalled: boolean;
+  onOpenIntro?: () => void;
+  onManageCookies?: () => void;
 }
 
-export function SettingsView({ onTriggerInstall, isAppInstalled }: SettingsViewProps) {
+export function SettingsView({
+  onTriggerInstall,
+  isAppInstalled,
+  onOpenIntro,
+  onManageCookies,
+}: SettingsViewProps) {
   const { state, updateSettings } = useApp();
   const { t, language } = useI18n();
   const theme: AppTheme = state.settings.theme || 'light';
@@ -190,6 +197,47 @@ export function SettingsView({ onTriggerInstall, isAppInstalled }: SettingsViewP
             </div>
           </div>
         </section>
+
+        {/* Intro Guide & Cookie Preferences */}
+        {(onOpenIntro || onManageCookies) && (
+          <section className="rounded-[24px] border border-[#0B3C5D]/10 bg-white p-5 shadow-[0_6px_20px_rgba(11,60,93,0.05)] dark:border-sky-300/12 dark:bg-[#0D2134]">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FFF1EB] text-[#F26430] dark:bg-orange-950/40 dark:text-[#FF8C3B]">
+                <HelpCircle className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-base font-bold text-[#0B3C5D] dark:text-slate-100">
+                  {t('introReplaySection')}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {t('introReplayDesc')}
+                </p>
+                <div className="mt-3.5 flex flex-wrap gap-2.5">
+                  {onOpenIntro && (
+                    <button
+                      type="button"
+                      onClick={onOpenIntro}
+                      className="pressable inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#0B3C5D]/15 bg-[#F8FBFD] px-4 text-xs font-bold text-[#0B3C5D] hover:bg-[#E9F5FA] dark:border-slate-700 dark:bg-[#091A2A] dark:text-sky-200 dark:hover:bg-[#122C44]"
+                    >
+                      <HelpCircle className="h-4 w-4 text-[#0A7EA4]" aria-hidden="true" />
+                      {t('introReplayBtn')}
+                    </button>
+                  )}
+                  {onManageCookies && (
+                    <button
+                      type="button"
+                      onClick={onManageCookies}
+                      className="pressable inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-200 dark:hover:bg-[#122C44]"
+                    >
+                      <Cookie className="h-4 w-4 text-[#F26430]" aria-hidden="true" />
+                      {t('cookieResetBtn')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

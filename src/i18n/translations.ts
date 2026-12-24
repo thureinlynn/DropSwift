@@ -14,7 +14,7 @@ const EN = {
   offlineBanner: 'Offline mode — showing cached schedules',
   authReasonPackages: 'Sign in to view your booked shipments and live flight timeline.',
   authReasonProfile: 'Sign in to manage your profile, receipts, and preferences.',
-  authReasonBook: 'Sign in to book cargo space on {tripCode}.',
+  authReasonBook: 'Create a free account (or sign in) to book cargo space on {tripCode} and track your shipment.',
   bookingToast: 'Booked {trackingCode}. Tracking is live under Package.',
 
   // Regions
@@ -450,6 +450,46 @@ const EN = {
   errInvalidCredentials: 'Invalid credentials.',
   errNotAdmin: 'This account does not have administrator privileges.',
   errDemoAdminUnavailable: 'Demo admin account unavailable.',
+  // Cookie consent & first-visit intro
+  cookieTitle: 'We use cookies',
+  cookieBody:
+    'DropSwift uses cookies and local storage to keep you signed in, remember your language and currency preferences, and support smoother bookings.',
+  cookieAccept: 'Accept Cookies',
+  cookieEssentialOnly: 'Essential Only',
+  cookieStatusLabel: 'Cookies preference',
+  cookieResetBtn: 'Manage cookies',
+  introStepCounter: 'Step {current} of {total}',
+  introSkip: 'Skip',
+  introBack: 'Back',
+  introNext: 'Next',
+  introGetStarted: 'Get Started',
+  introReplaySection: 'How DropSwift Works',
+  introReplayDesc: 'Revisit the quick 4-step guide on shipping, booking, and tracking.',
+  introReplayBtn: 'View Intro Guide',
+  introStep1Title: 'Welcome to DropSwift',
+  introStep1Body:
+    'Ship parcels from 7 international hubs straight to Myanmar with transparent multi-currency rates and live tracking.',
+  introStep1Point1: 'US, EU, Japan, Korea, Singapore, China & Thailand hubs',
+  introStep1Point2: 'See trip rates in local currency or MMK equivalent',
+  introStep1Point3: 'Track every shipment from warehouse drop-off to pickup',
+  introStep2Title: 'Browse Trips & Copy Hub Address',
+  introStep2Body:
+    'Start on Departures to find the nearest upcoming flight and copy our overseas warehouse address for online shopping checkout.',
+  introStep2Point1: 'Filter schedules by origin country and departure date',
+  introStep2Point2: 'Review cutoff dates and itemized per-kg / per-piece rates',
+  introStep2Point3: 'Copy the warehouse address and contacts with one tap',
+  introStep3Title: 'Create an Account to Book',
+  introStep3Body:
+    'Browsing is open to everyone. When you are ready to book cargo space, create a free account with Google or email.',
+  introStep3Point1: 'Your tracking codes and receipts stay saved securely',
+  introStep3Point2: 'Edit rough item lists anytime before warehouse receipt',
+  introStep3Point3: 'Check hub-confirmed weight and final payable amount',
+  introStep4Title: 'Track Live & Ask DropSwift AI',
+  introStep4Body:
+    'Follow live milestones under Package and tap the floating DropSwift AI button anytime for quick help in English or Burmese.',
+  introStep4Point1: 'Status updates: Booked → Received → In Transit → Ready → Delivered',
+  introStep4Point2: 'Ask AI for warehouse addresses, estimates, or booking drafts',
+  introStep4Point3: 'Switch language, dark mode, or MMK display under Settings',
 } as const;
 
 export type TranslationKey = keyof typeof EN;
@@ -467,7 +507,7 @@ const MY: Record<TranslationKey, string> = {
   offlineBanner: 'အော့ဖ်လိုင်းမုဒ် — သိမ်းဆည်းထားသော ခရီးစဉ်ဇယားများကို ပြသနေသည်',
   authReasonPackages: 'သင့်ဘွတ်ကင်တင်ထားသော ပစ္စည်းများနှင့် လေကြောင်းအခြေအနေကို ကြည့်ရှုရန် အကောင့်ဝင်ပါ။',
   authReasonProfile: 'သင့်ပရိုဖိုင်၊ ငွေလက်ခံဖြတ်ပိုင်းများနှင့် ဦးစားပေးချက်များကို စီမံရန် အကောင့်ဝင်ပါ။',
-  authReasonBook: '{tripCode} ခရီးစဉ်တွင် ကုန်စည်နေရာ ဘွတ်ကင်တင်ရန် အကောင့်ဝင်ပါ။',
+  authReasonBook: '{tripCode} ခရီးစဉ်တွင် ဘွတ်ကင်တင်ရန်နှင့် ခြေရာခံရန် အကောင့်အသစ် ဖွင့်ပါ (သို့မဟုတ် အကောင့်ဝင်ပါ)။',
   bookingToast: '{trackingCode} ကို ဘွတ်ကင်တင်ပြီးပါပြီ။ ပါဆယ်စာမျက်နှာတွင် တိုက်ရိုက်ခြေရာခံနိုင်ပါသည်။',
 
   // Regions
@@ -903,6 +943,46 @@ const MY: Record<TranslationKey, string> = {
   errInvalidCredentials: 'အီးမေးလ် သို့မဟုတ် စကားဝှက် မှားယွင်းနေပါသည်။',
   errNotAdmin: 'ဤအကောင့်တွင် စီမံခန့်ခွဲသူ ခွင့်ပြုချက် မရှိပါ။',
   errDemoAdminUnavailable: 'Demo Admin အကောင့် အသုံးပြု၍မရပါ။',
+  // Cookie consent & first-visit intro
+  cookieTitle: 'Cookies အသုံးပြုမှု',
+  cookieBody:
+    'DropSwift သည် အကောင့်ဝင်မှု ထိန်းသိမ်းရန်၊ ဘာသာစကားနှင့် ငွေကြေးရွေးချယ်မှုများ မှတ်သားရန်နှင့် ဘွတ်ကင်တင်မှု အဆင်ပြေစေရန် cookies နှင့် local storage ကို အသုံးပြုပါသည်။',
+  cookieAccept: 'လက်ခံမည်',
+  cookieEssentialOnly: 'မဖြစ်မနေ လိုအပ်သည်များသာ',
+  cookieStatusLabel: 'Cookies ရွေးချယ်မှု',
+  cookieResetBtn: 'Cookies ပြင်ဆင်ရန်',
+  introStepCounter: 'အဆင့် {current} / {total}',
+  introSkip: 'ကျော်မည်',
+  introBack: 'နောက်သို့',
+  introNext: 'ရှေ့သို့',
+  introGetStarted: 'စတင်အသုံးပြုမည်',
+  introReplaySection: 'DropSwift အသုံးပြုနည်း',
+  introReplayDesc: 'ပို့ဆောင်မှု၊ ဘွတ်ကင်တင်မှုနှင့် ခြေရာခံနည်း အဆင့် (၄) ဆင့် လမ်းညွှန်ကို ပြန်ကြည့်ပါ။',
+  introReplayBtn: 'လမ်းညွှန် ပြန်ကြည့်မည်',
+  introStep1Title: 'DropSwift မှ ကြိုဆိုပါသည်',
+  introStep1Body:
+    'နိုင်ငံတကာ ဂိုဒေါင် (၇) ခုမှ မြန်မာနိုင်ငံသို့ ပွင့်လင်းမြင်သာသော ဈေးနှုန်းများနှင့် တိုက်ရိုက်ခြေရာခံစနစ်ဖြင့် ပါဆယ်ပို့ဆောင်လိုက်ပါ။',
+  introStep1Point1: 'US, EU, ဂျပန်, ကိုရီးယား, စင်ကာပူ, တရုတ် နှင့် ထိုင်း ဂိုဒေါင်များ',
+  introStep1Point2: 'ဒေသသုံးငွေကြေး သို့မဟုတ် MMK တန်ဖိုးဖြင့် ဈေးနှုန်းကြည့်ရှုနိုင်',
+  introStep1Point3: 'ဂိုဒေါင်လက်ခံချိန်မှ ထုတ်ယူချိန်အထိ အဆင့်ဆင့် ခြေရာခံနိုင်',
+  introStep2Title: 'ခရီးစဉ်ကြည့်၍ ဂိုဒေါင်လိပ်စာ ကူးယူပါ',
+  introStep2Body:
+    'ပင်မစာမျက်နှာတွင် အနီးဆုံး ထွက်ခွာမည့် လေကြောင်းခရီးစဉ်ကို ရှာဖွေပြီး အွန်လိုင်းဈေးဝယ်ရာတွင် သုံးရန် ဂိုဒေါင်လိပ်စာကို ကူးယူပါ။',
+  introStep2Point1: 'နိုင်ငံနှင့် ထွက်ခွာရက်အလိုက် ခရီးစဉ်များ စစ်ထုတ်ကြည့်ရှုနိုင်',
+  introStep2Point2: 'Cutoff ရက်စွဲနှင့် kg / ခုရေ အလိုက် နှုန်းထားများ စစ်ဆေးနိုင်',
+  introStep2Point3: 'ဂိုဒေါင်လိပ်စာနှင့် ဆက်သွယ်ရန်နံပါတ်များကို တစ်ချက်နှိပ်၍ ကူးယူနိုင်',
+  introStep3Title: 'ဘွတ်ကင်တင်ရန် အကောင့်ဖွင့်ပါ',
+  introStep3Body:
+    'ခရီးစဉ်များကို မည်သူမဆို ကြည့်ရှုနိုင်ပြီး ဘွတ်ကင်တင်လိုသည့်အခါ Google သို့မဟုတ် Email ဖြင့် အခမဲ့ အကောင့်ဖွင့်နိုင်ပါသည်။',
+  introStep3Point1: 'သင့် tracking code နှင့် ပြေစာများကို လုံခြုံစွာ သိမ်းဆည်းပေးမည်',
+  introStep3Point2: 'ဂိုဒေါင်လက်မခံမီအထိ ပစ္စည်းစာရင်းကို အချိန်မရွေး ပြင်ဆင်နိုင်',
+  introStep3Point3: 'ဂိုဒေါင်မှ ချိန်တွယ်အတည်ပြုထားသော ကျသင့်ငွေကို ကြည့်ရှုနိုင်',
+  introStep4Title: 'တိုက်ရိုက်ခြေရာခံ၍ AI ကို မေးမြန်းပါ',
+  introStep4Body:
+    'Package စာမျက်နှာတွင် ပါဆယ်အခြေအနေကို တိုက်ရိုက်ကြည့်ရှုပြီး အကူအညီလိုပါက DropSwift AI ကို မြန်မာ/အင်္ဂလိပ် နှစ်ဘာသာဖြင့် မေးမြန်းနိုင်ပါသည်။',
+  introStep4Point1: 'အခြေအနေအဆင့်များ: Booked → Received → In Transit → Ready → Delivered',
+  introStep4Point2: 'ဂိုဒေါင်လိပ်စာ၊ ခန့်မှန်းကျသင့်ငွေနှင့် ဘွတ်ကင်မူကြမ်းများ AI ဖြင့် ပြင်ဆင်နိုင်',
+  introStep4Point3: 'ဆက်တင်တွင် ဘာသာစကား၊ Dark mode နှင့် MMK ပြသမှု ပြောင်းလဲနိုင်',
 };
 
 export function translate(

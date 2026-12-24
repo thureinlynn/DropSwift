@@ -2,8 +2,15 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Download, Home, Package, Settings, User, WifiOff } from 'lucide-react';
 import { Avatar } from './components/Avatar';
 import { BrandLogo } from './components/BrandLogo';
+import {
+  CookieConsentBanner,
+  getStoredCookieConsent,
+  saveCookieConsent,
+  type CookieConsentChoice,
+} from './components/CookieConsentBanner';
 import { HomeView } from './components/HomeView';
 import { InstallAutoBanner } from './components/InstallSheet';
+import { hasSeenOnboarding, OnboardingModal } from './components/OnboardingModal';
 import { AppProvider, useApp } from './context/AppContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -73,7 +80,16 @@ function DropSwiftShell() {
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
+  const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() =>
+    !isAdminPath() && !hasSeenOnboarding(),
+  );
+  const [cookieChoice, setCookieChoice] = useState<CookieConsentChoice | null>(() =>
+    getStoredCookieConsent(),
+  );
+  const [forceCookieBanner, setForceCookieBanner] = useState(false);
 
   const [bookingTarget, setBookingTarget] = useState<{
     trip: ShipmentTrip;
@@ -136,6 +152,7 @@ function DropSwiftShell() {
     }
     if (!currentUser) {
       setPendingAction({ type: 'tab', tab });
+      setAuthInitialMode('signin');
       setAuthReason(
         tab === 'packages' ? t('authReasonPackages') : t('authReasonProfile'),
       );
@@ -148,6 +165,7 @@ function DropSwiftShell() {
   const handleBookRequest = (trip: ShipmentTrip, facility: Facility) => {
     if (!currentUser) {
       setPendingAction({ type: 'book', trip, facility });
+      setAuthInitialMode('signup');
       setAuthReason(t('authReasonBook', { tripCode: trip.tripCode }));
       setAuthModalOpen(true);
       return;
@@ -200,18 +218,23 @@ function DropSwiftShell() {
   ) => {
     setAuthReason(reason);
     if (afterAuth?.type === 'draft') {
+      setAuthInitialMode('signup');
       setPendingAction({ type: 'draft', draft: afterAuth.draft });
     } else if (afterAuth?.type === 'tab' && afterAuth.tab !== 'admin') {
+      setAuthInitialMode('signin');
       setPendingAction({
         type: 'tab',
         tab: afterAuth.tab === 'package' ? 'packages' : afterAuth.tab,
       });
+    } else {
+      setAuthInitialMode('signin');
     }
     setAuthModalOpen(true);
   };
 
   const handleAiViewPackage = (trackingCode: string) => {
     if (!currentUser) {
+      setAuthInitialMode('signin');
       setAuthReason(t('authReasonPackages'));
       setPendingAction({ type: 'tab', tab: 'packages' });
       setAuthModalOpen(true);
@@ -379,6 +402,8 @@ function DropSwiftShell() {
               <SettingsView
                 onTriggerInstall={pwa.triggerInstall}
                 isAppInstalled={pwa.isInstalled}
+                onOpenIntro={() => setShowOnboarding(true)}
+                onManageCookies={() => setForceCookieBanner(true)}
               />
             </Suspense>
           )}
@@ -432,6 +457,7 @@ function DropSwiftShell() {
           <AuthModal
             isOpen={authModalOpen}
             reason={authReason}
+            initialMode={authInitialMode}
             onClose={() => {
               setAuthModalOpen(false);
               setPendingAction(null);
@@ -466,15 +492,42 @@ function DropSwiftShell() {
         </Suspense>
       )}
 
+      {/* First-visit intro walkthrough */}
+      <OnboardingModal
+        isOpen={showOnboarding}
+        onComplete={() => setShowOnboarding(false)}
+      />
+
+      {/* Cookie consent banner (shown after intro closes so overlays never stack) */}
+      <CookieConsentBanner
+        visible={!showOnboarding && (forceCookieBanner || cookieChoice === null)}
+        onChoice={(choice) => {
+          saveCookieConsent(choice);
+          setCookieChoice(choice);
+          setForceCookieBanner(false);
+        }}
+      />
+
       {/* Floating DropSwift AI Assistant */}
       <Suspense fallback={null}>
         <AiAssistantDrawer
           variant="customer"
           onNavigateTab={handleAiNavigate}
           onOpenAuth={handleAiOpenAuth}
-          onOpenBookingForm={(trip, facility, draft) =>
-            setBookingTarget({ trip, facility, draftItems: draft?.items })
-          }
+          onOpenBookingForm={(trip, facility, draft) => {
+            if (!currentUser) {
+              setAuthInitialMode('signup');
+              setAuthReason(t('authReasonBook', { tripCode: trip.tripCode }));
+              setPendingAction(
+                draft
+                  ? { type: 'draft', draft }
+                  : { type: 'book', trip, facility },
+              );
+              setAuthModalOpen(true);
+              return;
+            }
+            setBookingTarget({ trip, facility, draftItems: draft?.items });
+          }}
           onViewPackage={handleAiViewPackage}
           onBookingCreated={handleBooked}
         />
