@@ -5,12 +5,23 @@ import App from './App.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined') {
-  registerSW({
-    immediate: true,
-    onRegisterError() {
-      // ignore service worker registration errors in restricted iframes
-    },
-  });
+  if (import.meta.env.PROD) {
+    const updateSW = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        void updateSW(true);
+      },
+      onRegisterError() {
+        // ignore service worker registration errors in restricted iframes
+      },
+    });
+  } else if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((reg) => {
+        void reg.unregister();
+      });
+    });
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

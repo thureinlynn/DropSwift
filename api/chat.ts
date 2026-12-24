@@ -117,6 +117,83 @@ interface ApiResponse {
 
 const MAX_HISTORY_MESSAGES = 10;
 const MAX_MESSAGE_CHARS = 2000;
+const MAX_LINE_ITEMS = 30;
+const MAX_ITEM_QUANTITY = 10000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 15;
+const rateLimitBuckets = new Map<string, number[]>();
+
+function getHeaderValue(
+  headers: Record<string, string | string[] | undefined> | undefined,
+  name: string,
+): string {
+  if (!headers) return '';
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) {
+      return Array.isArray(v) ? String(v[0] || '') : String(v || '');
+    }
+  }
+  return '';
+}
+
+function getClientIp(req: ApiRequest): string {
+  const forwarded = getHeaderValue(req.headers, 'x-forwarded-for');
+  if (forwarded) {
+    return forwarded.split(',')[0].trim().slice(0, 64) || 'unknown';
+  }
+  return getHeaderValue(req.headers, 'x-real-ip').trim().slice(0, 64) || 'unknown';
+}
+
+function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recent = (rateLimitBuckets.get(ip) ?? []).filter((ts) => ts > cutoff);
+  if (rateLimitBuckets.size > 500) {
+    for (const [k, timestamps] of rateLimitBuckets) {
+      const fresh = timestamps.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) rateLimitBuckets.delete(k);
+      else rateLimitBuckets.set(k, fresh);
+    }
+  }
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    rateLimitBuckets.set(ip, recent);
+    return { allowed: false, retryAfterSec };
+  }
+  recent.push(now);
+  rateLimitBuckets.set(ip, recent);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function isOriginAllowed(req: ApiRequest): boolean {
+  const originHeader = getHeaderValue(req.headers, 'origin').trim();
+  if (!originHeader) return true; // Non-browser clients / same-origin calls without Origin
+  let originHost = '';
+  let normalizedOrigin = '';
+  try {
+    const parsed = new URL(originHeader);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    originHost = parsed.host.toLowerCase();
+    normalizedOrigin = parsed.origin.toLowerCase();
+  } catch {
+    return false;
+  }
+
+  const configured = (typeof process !== 'undefined' ? process.env?.ALLOWED_ORIGINS : '') || '';
+  const allowlist = configured
+    .split(',')
+    .map((o) => o.trim().toLowerCase().replace(/\/+$/, ''))
+    .filter(Boolean);
+  if (allowlist.includes(normalizedOrigin)) return true;
+
+  const forwardedHost = getHeaderValue(req.headers, 'x-forwarded-host').split(',')[0].trim().toLowerCase();
+  const host = getHeaderValue(req.headers, 'host').split(',')[0].trim().toLowerCase();
+  const expectedHosts = [forwardedHost, host].filter(Boolean);
+  return expectedHosts.includes(originHost);
+}
+
 const DEFAULT_FX_TO_MMK: Record<string, number> = {
   USD: 4450,
   EUR: 4780,
@@ -239,9 +316,17 @@ function normalizeContext(raw: unknown): AppContextSnapshot {
     rawDisplay === 'NATIVE' || VALID_CURRENCIES.has(rawDisplay as CurrencyCode)
       ? (rawDisplay as 'NATIVE' | CurrencyCode)
       : 'NATIVE';
-  const fxToMmk = s.fxToMmk && typeof s.fxToMmk === 'object'
-    ? (s.fxToMmk as Record<string, number>)
-    : DEFAULT_FX_TO_MMK;
+  const rawFx = s.fxToMmk && typeof s.fxToMmk === 'object'
+    ? (s.fxToMmk as Record<string, unknown>)
+    : {};
+  const fxToMmk: Record<string, number> = { ...DEFAULT_FX_TO_MMK };
+  for (const [k, v] of Object.entries(rawFx)) {
+    const code = k.toUpperCase();
+    const num = Number(v);
+    if (VALID_CURRENCIES.has(code as CurrencyCode) && Number.isFinite(num) && num > 0 && num <= 1_000_000) {
+      fxToMmk[code] = num;
+    }
+  }
 
   return {
     facilities,
@@ -682,18 +767,19 @@ function executeTool(
     const fac = facilitiesById.get(trip.facilityId);
     const currency: CurrencyCode = fac?.currency || 'USD';
     const fx = effectiveFx(currency, ctx.settings, fac?.mmkFxRate);
-    const rawItems = Array.isArray(rawArgs.items) ? rawArgs.items : [];
+    const rawItems = Array.isArray(rawArgs.items) ? rawArgs.items.slice(0, MAX_LINE_ITEMS) : [];
     const lines = rawItems.map((entry, idx) => {
       const item = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
-      const requestedType = typeof item.itemType === 'string' ? item.itemType : '';
-      const description = typeof item.description === 'string' ? item.description.trim() : '';
+      const requestedType = typeof item.itemType === 'string' ? item.itemType.slice(0, 120) : '';
+      const description = typeof item.description === 'string' ? item.description.trim().slice(0, 200) : '';
       const rateItem = findMatchingRateItem(trip.rateCard, requestedType);
       const qtyInput = Number(item.quantity);
       const wtInput = Number(item.weightKg);
-      const quantity =
+      const rawQuantity =
         rateItem?.unit === 'kg'
           ? Math.max(0.1, Number.isFinite(wtInput) && wtInput > 0 ? wtInput : Number.isFinite(qtyInput) && qtyInput > 0 ? qtyInput : 1)
           : Math.max(1, Number.isFinite(qtyInput) && qtyInput > 0 ? Math.round(qtyInput) : 1);
+      const quantity = Math.min(rawQuantity, MAX_ITEM_QUANTITY);
       const rate = rateItem?.rate ?? 0;
       const rawLine = quantity * rate;
       const lineTotal = roundForCurrency(
@@ -859,9 +945,33 @@ function executeTool(
         },
       };
     }
-    const updates = rawArgs.updates && typeof rawArgs.updates === 'object'
+    const rawUpdates = rawArgs.updates && typeof rawArgs.updates === 'object'
       ? (rawArgs.updates as Record<string, unknown>)
       : {};
+    const updates: Record<string, unknown> = {};
+    if (typeof rawUpdates.recipientName === 'string') {
+      updates.recipientName = rawUpdates.recipientName.trim().slice(0, 120);
+    }
+    if (typeof rawUpdates.recipientPhone === 'string') {
+      updates.recipientPhone = rawUpdates.recipientPhone.trim().slice(0, 40);
+    }
+    if (typeof rawUpdates.deliveryNotes === 'string') {
+      updates.deliveryNotes = rawUpdates.deliveryNotes.trim().slice(0, 600);
+    }
+    if (Array.isArray(rawUpdates.addItems)) {
+      updates.addItems = rawUpdates.addItems.slice(0, MAX_LINE_ITEMS);
+    }
+    if (Array.isArray(rawUpdates.removeItemIds)) {
+      updates.removeItemIds = rawUpdates.removeItemIds
+        .filter((id): id is string => typeof id === 'string')
+        .slice(0, MAX_LINE_ITEMS);
+    }
+    if (Array.isArray(rawUpdates.updateItems)) {
+      updates.updateItems = rawUpdates.updateItems.slice(0, MAX_LINE_ITEMS);
+    }
+    if (Array.isArray(rawUpdates.items)) {
+      updates.items = rawUpdates.items.slice(0, MAX_LINE_ITEMS);
+    }
     return {
       toolOutput: {
         ok: true,
@@ -1020,15 +1130,34 @@ function executeTool(
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  if (!isOriginAllowed(req)) {
+    return res.status(403).json({
+      error: 'Cross-origin request rejected.',
+      code: 'FORBIDDEN_ORIGIN',
+    });
+  }
+
+  const limit = checkRateLimit(getClientIp(req));
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(limit.retryAfterSec));
+    return res.status(429).json({
+      error: 'Too many requests. Please wait a moment before sending another message.',
+      code: 'RATE_LIMITED',
+    });
+  }
+
   const apiKey = typeof process !== 'undefined' ? process.env?.GEMINI_API_KEY : undefined;
   if (!apiKey) {
     return res.status(503).json({
-      error: 'AI service key is not configured on the server.',
+      error: 'DropSwift AI is not configured yet (missing GEMINI_API_KEY on the server).',
       code: 'MISSING_API_KEY',
     });
   }
@@ -1060,7 +1189,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   const history = normalizeHistory(body.history);
   const appContext = normalizeContext(body.appContext);
-  const tools = buildToolDeclarations(userRole);
+  const isPureGreeting = (text: string): boolean => {
+    const clean = text
+      .trim()
+      .toLowerCase()
+      .replace(/[!?.,~😊👋🙏✨]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return (
+      /^(?:hi+|hello+|hey+|yo+|sup|mingalarpar|mingalabar)(?:\s+(?:there|bro|sis|friend|team|dropswift|ai|bot|how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up))?$/.test(clean) ||
+      /^(good\s+(morning|afternoon|evening|day)|how\s+are\s+you|what'?s\s+up|thanks?|thank\s+you)$/.test(clean) ||
+      /^(မင်္ဂလာပါ|ဟိုင်း|ဟဲလို|နေကောင်းလား|ကျေးဇူး|ကျေးဇူးတင်ပါတယ်)$/.test(clean)
+    );
+  };
+
+  const allowTools = !isPureGreeting(message);
+  const tools = allowTools ? buildToolDeclarations(userRole) : [];
   const systemInstruction = buildSystemInstruction(appContext, userRole, isAuthenticated);
 
   const ai = new GoogleGenAI({
@@ -1088,8 +1232,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       model: 'gemini-helium',
       input: initialInput as never,
       system_instruction: systemInstruction,
-      tools: tools as never,
-      generation_config: { thinking_level: 'low' },
+      ...(tools.length > 0 ? { tools: tools as never } : {}),
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 
@@ -1154,8 +1298,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         ...resultSteps,
       ] as never,
       system_instruction: systemInstruction,
-      tools: tools as never,
-      generation_config: { thinking_level: 'low' },
+      ...(tools.length > 0 ? { tools: tools as never } : {}),
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 
@@ -1172,9 +1316,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       source: 'gemini',
     });
   } catch (err) {
-    console.error('[api/chat] Gemini interaction failed:', err);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: unknown }).status)
+        : 0;
+    console.error('[api/chat] Gemini interaction failed:', rawMsg);
+
+    if (status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(rawMsg)) {
+      return res.status(502).json({
+        error: 'The server GEMINI_API_KEY is invalid or lacks permission. Please verify it in your deployment settings.',
+        code: 'INVALID_API_KEY',
+      });
+    }
+    if (status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(rawMsg)) {
+      return res.status(429).json({
+        error: 'DropSwift AI hit a temporary rate limit. Please wait a moment and try again.',
+        code: 'RATE_LIMITED',
+      });
+    }
     return res.status(502).json({
-      error: 'Unable to reach DropSwift AI right now. Please try again shortly.',
+      error: 'Unable to reach DropSwift AI right now. Please try again in a moment.',
       code: 'UPSTREAM_AI_ERROR',
     });
   }

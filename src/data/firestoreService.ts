@@ -349,7 +349,7 @@ export async function fetchOrCreateUserProfile(params: {
       const existing = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
       const adminDocExists = await isUidAdminInFirestore(uid);
       const effectiveRole: UserRole =
-        isBootstrap || adminDocExists || existing.role === 'admin' ? 'admin' : 'user';
+        isBootstrap || adminDocExists ? 'admin' : 'user';
 
       if (isBootstrap && existing.role !== 'admin') {
         try {

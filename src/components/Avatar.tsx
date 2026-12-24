@@ -73,6 +73,20 @@ export function AvatarPatternSVG({
   );
 }
 
+function sanitizeAvatarUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 export function Avatar({
   name,
   seed,
@@ -81,7 +95,7 @@ export function Avatar({
   size = 44,
   className = '',
 }: AvatarProps) {
-  const cleanAvatarUrl = (avatarUrl || '').trim();
+  const cleanAvatarUrl = sanitizeAvatarUrl(avatarUrl);
   const diceBearSrc = getDiceBearAvatarUrl(seed || name || 'DropSwift');
   const [primaryFailed, setPrimaryFailed] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
