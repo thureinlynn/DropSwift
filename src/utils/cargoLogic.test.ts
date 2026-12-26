@@ -5,6 +5,7 @@ import {
   buildCalendarMonthGrid,
   buildDuplicatedTripDraft,
   buildStandardAddressFormat,
+  resolveAddressFormatGuide,
   calculateBookingTotals,
   calculatePackageItemLineTotal,
   calculateTotalWeightKg,
@@ -497,6 +498,26 @@ test('splitAddressLines, joinAddressLines, and buildStandardAddressFormat preser
   assert.ok(formatted.includes('Address Line 1: 142 Bedok Rd'));
   assert.ok(formatted.includes('Address Line 2: #03-14'));
   assert.ok(formatted.includes('Tracking Code: [Tracking Code]'));
+
+  const autoResolved = resolveAddressFormatGuide({
+    facilityAddress: '123 Sukhumvit Rd\nFloor 3',
+    city: 'Bangkok',
+    country: 'Thailand',
+    phone: '+66 99',
+    addressFormatTips: '',
+  });
+  assert.ok(autoResolved.includes('Address Line 1: 123 Sukhumvit Rd'));
+  assert.ok(autoResolved.includes('Address Line 2: Floor 3'));
+  assert.ok(autoResolved.includes('Phone: +66 99'));
+
+  const customResolved = resolveAddressFormatGuide({
+    facilityAddress: '123 Sukhumvit Rd',
+    city: 'Bangkok',
+    country: 'Thailand',
+    phone: '+66 99',
+    addressFormatTips: 'Custom drop-off note',
+  });
+  assert.equal(customResolved, 'Custom drop-off note');
 });
 
 test('calendar helpers shift months, build aligned grids, group trips, and summarize monthly counts', () => {

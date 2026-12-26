@@ -308,7 +308,7 @@ const EN = {
   adminEditTripPrices: 'Edit trip & prices',
   adminEditRatesBtn: 'Edit rates',
   adminViewBookingsBtn: 'Bookings',
-  adminFixBtn: 'Fix',
+  adminFixBtn: 'Complete',
   adminPendingWeighIn: '{count} awaiting weigh-in & price',
   adminMissingFormatGuide: 'Missing address format guide',
   adminMissingPickupAddr: 'Missing pickup address',
@@ -490,6 +490,11 @@ const EN = {
   introStep4Point1: 'Status updates: Booked → Received → In Transit → Ready → Delivered',
   introStep4Point2: 'Ask AI for warehouse addresses, estimates, or booking drafts',
   introStep4Point3: 'Switch language, dark mode, or MMK display under Settings',
+  addressFormatAutoHint: 'Built automatically from your address & phone above. No need to type it.',
+  addressFormatCustomActive: 'Using custom instructions. Reset anytime to sync automatically.',
+  addressFormatCustomizeBtn: 'Customize',
+  addressFormatResetAutoBtn: 'Use auto',
+  addressFormatFillAddressHint: 'Enter Address Line 1 above to generate this preview automatically.',
 } as const;
 
 export type TranslationKey = keyof typeof EN;
@@ -983,6 +988,11 @@ const MY: Record<TranslationKey, string> = {
   introStep4Point1: 'အခြေအနေအဆင့်များ: Booked → Received → In Transit → Ready → Delivered',
   introStep4Point2: 'ဂိုဒေါင်လိပ်စာ၊ ခန့်မှန်းကျသင့်ငွေနှင့် ဘွတ်ကင်မူကြမ်းများ AI ဖြင့် ပြင်ဆင်နိုင်',
   introStep4Point3: 'ဆက်တင်တွင် ဘာသာစကား၊ Dark mode နှင့် MMK ပြသမှု ပြောင်းလဲနိုင်',
+  addressFormatAutoHint: 'အပေါ်မှ လိပ်စာနှင့် ဖုန်းနံပါတ်အတိုင်း အလိုအလျောက် တည်ဆောက်ပေးထားပါသည်။ ထပ်ရိုက်စရာ မလိုပါ။',
+  addressFormatCustomActive: 'ကိုယ်တိုင်ပြင်ဆင်ထားသော လမ်းညွှန်ကို သုံးနေပါသည်။ အလိုအလျောက်သို့ ပြန်ပြောင်းနိုင်ပါသည်။',
+  addressFormatCustomizeBtn: 'ကိုယ်တိုင်ပြင်ရန်',
+  addressFormatResetAutoBtn: 'Auto ပြန်သုံး',
+  addressFormatFillAddressHint: 'ဤနမူနာကို အလိုအလျောက် ပြသရန် အပေါ်တွင် လိပ်စာ (လိုင်း ၁) အရင်ဖြည့်ပါ။',
 };
 
 export function translate(

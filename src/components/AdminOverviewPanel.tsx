@@ -209,7 +209,7 @@ export function AdminOverviewPanel({
   const facilityIssues = useMemo(() => {
     return facilities
       .map((fac) => ({ fac, issues: getFacilityCompletenessIssues(fac) }))
-      .filter((entry) => entry.issues.issueCount > 0);
+      .filter((entry) => entry.issues.missingAddress || entry.issues.missingPickup);
   }, [facilities]);
 
   const activeFlowTrips = useMemo(
@@ -880,7 +880,6 @@ export function AdminOverviewPanel({
                   const issueText = [
                     issues.missingAddress ? t('adminMissingAddress') : null,
                     issues.missingPickup ? t('adminMissingPickupAddr') : null,
-                    issues.missingFormatGuide ? t('adminMissingFormatGuide') : null,
                   ]
                     .filter(Boolean)
                     .join(' · ');

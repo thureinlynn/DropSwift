@@ -20,6 +20,7 @@ import {
   filterActiveUpcomingTrips,
   formatShortDate,
   isTripClosed,
+  resolveAddressFormatGuide,
 } from '../utils/cargoLogic';
 import { formatPricePair } from '../utils/currency';
 
@@ -517,23 +518,27 @@ export function HomeView({ onBookRequest }: HomeViewProps) {
                   </div>
                 </div>
 
-                {/* Custom Structured Address Format */}
-                {activeFacility.addressFormatTips && activeFacility.addressFormatTips.trim() && (
-                  <div className="rounded-2xl border border-amber-200/80 bg-amber-50/75 p-3.5 dark:border-amber-500/25 dark:bg-amber-950/30">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
-                        <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        {t('addressFormatTipsTitle')}
-                      </p>
-                      <CopyButton
-                        text={activeFacility.addressFormatTips}
-                        label={t('copyFormatBtn')}
-                        ariaLabel={t('copyFormatBtn')}
-                      />
+                {/* Auto-generated or Custom Structured Address Format */}
+                {(() => {
+                  const guideText = resolveAddressFormatGuide(activeFacility);
+                  if (!guideText) return null;
+                  return (
+                    <div className="rounded-2xl border border-amber-200/80 bg-amber-50/75 p-3.5 dark:border-amber-500/25 dark:bg-amber-950/30">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                          <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          {t('addressFormatTipsTitle')}
+                        </p>
+                        <CopyButton
+                          text={guideText}
+                          label={t('copyFormatBtn')}
+                          ariaLabel={t('copyFormatBtn')}
+                        />
+                      </div>
+                      <FormattedAddressGuide text={guideText} />
                     </div>
-                    <FormattedAddressGuide text={activeFacility.addressFormatTips} />
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Local Pickup Address (Bold + Copy) */}
                 {activeFacility.pickupAddress && activeFacility.pickupAddress.trim() && (

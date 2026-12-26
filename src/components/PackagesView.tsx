@@ -18,6 +18,7 @@ import {
   formatDateTime,
   formatShortDate,
   isPricingConfirmed,
+  resolveAddressFormatGuide,
   STATUS_SEQUENCE,
 } from '../utils/cargoLogic';
 import { formatMoney, formatPricePair } from '../utils/currency';
@@ -100,8 +101,9 @@ export function PackagesView({
     );
     const currentStageIndex = STATUS_SEQUENCE.indexOf(selectedBooking.status);
     const canManage = canUserManageBooking(selectedBooking.status);
-    const personalizedTips = facility?.addressFormatTips
-      ? facility.addressFormatTips.replace(/\[Tracking Code\]/gi, selectedBooking.trackingCode)
+    const rawGuide = facility ? resolveAddressFormatGuide(facility) : '';
+    const personalizedTips = rawGuide
+      ? rawGuide.replace(/\[Tracking Code\]/gi, selectedBooking.trackingCode)
       : '';
 
     return (

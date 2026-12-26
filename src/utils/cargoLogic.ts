@@ -706,6 +706,26 @@ export function buildStandardAddressFormat(params: {
   return lines.join('\n').slice(0, 1200);
 }
 
+/**
+ * Returns the custom addressFormatTips if saved, otherwise automatically builds
+ * a clean structured drop-off guide from the facility's address fields.
+ */
+export function resolveAddressFormatGuide(
+  facility: Pick<Facility, 'facilityAddress' | 'city' | 'country' | 'phone' | 'addressFormatTips'>,
+): string {
+  const custom = (facility.addressFormatTips || '').trim();
+  if (custom) return custom;
+  const { line1, line2 } = splitAddressLines(facility.facilityAddress);
+  if (!line1.trim()) return '';
+  return buildStandardAddressFormat({
+    line1,
+    line2,
+    city: facility.city,
+    country: facility.country,
+    phone: facility.phone,
+  });
+}
+
 export interface CalendarDayCell {
   dateKey: string;
   dayNumber: number;
