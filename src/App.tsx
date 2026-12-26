@@ -10,6 +10,7 @@ import {
 } from './components/CookieConsentBanner';
 import { HomeView } from './components/HomeView';
 import { InstallAutoBanner } from './components/InstallSheet';
+import { NotificationBell } from './components/NotificationBell';
 import { hasSeenOnboarding, OnboardingModal } from './components/OnboardingModal';
 import { AppProvider, useApp } from './context/AppContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -325,20 +326,30 @@ function DropSwiftShell() {
               )}
 
               {currentUser && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('profile')}
-                  aria-label={t('navProfile')}
-                  className="pressable rounded-full p-0.5 ring-1 ring-[#0B3C5D]/15 hover:ring-[#0A7EA4] focus-visible:outline-2 focus-visible:outline-[#0A7EA4] dark:ring-sky-300/25"
-                >
-                  <Avatar
-                    name={currentUser.name}
-                    seed={currentUser.avatarSeed}
-                    avatarUrl={currentUser.avatarUrl}
-                    presetIndex={currentUser.avatarPresetIndex}
-                    size={28}
+                <>
+                  <NotificationBell
+                    userId={currentUser.id}
+                    bookings={state.bookings}
+                    onSelectPackage={(trackingCode) => {
+                      setNewlyBookedCode(trackingCode);
+                      setActiveTab('packages');
+                    }}
                   />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    aria-label={t('navProfile')}
+                    className="pressable rounded-full p-0.5 ring-1 ring-[#0B3C5D]/15 hover:ring-[#0A7EA4] focus-visible:outline-2 focus-visible:outline-[#0A7EA4] dark:ring-sky-300/25"
+                  >
+                    <Avatar
+                      name={currentUser.name}
+                      seed={currentUser.avatarSeed}
+                      avatarUrl={currentUser.avatarUrl}
+                      presetIndex={currentUser.avatarPresetIndex}
+                      size={28}
+                    />
+                  </button>
+                </>
               )}
             </div>
           </div>

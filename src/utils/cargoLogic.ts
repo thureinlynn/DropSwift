@@ -948,4 +948,48 @@ export function buildDuplicatedTripDraft(
   };
 }
 
+export interface PackageStatusNotification {
+  id: string;
+  bookingId: string;
+  trackingCode: string;
+  status: PackageStatus;
+  timestamp: string;
+  location: string;
+  note: string;
+}
+
+/**
+ * Extracts package status updates (all timeline progressions after initial booking,
+ * or any non-'booked' event) for a user's bookings, sorted newest first.
+ */
+export function buildPackageStatusNotifications(
+  bookings: PackageBooking[],
+  userId?: string | null,
+): PackageStatusNotification[] {
+  if (!userId) return [];
+  const list: PackageStatusNotification[] = [];
+
+  for (const booking of bookings) {
+    if (booking.userId !== userId) continue;
+    const timeline = Array.isArray(booking.timeline) ? booking.timeline : [];
+    timeline.forEach((event, idx) => {
+      if (idx === 0 && event.status === 'booked') {
+        return;
+      }
+      list.push({
+        id: `${booking.id}::${idx}::${event.status}::${event.timestamp}`,
+        bookingId: booking.id,
+        trackingCode: booking.trackingCode,
+        status: event.status,
+        timestamp: event.timestamp,
+        location: event.location,
+        note: event.note,
+      });
+    });
+  }
+
+  return list.sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+  );
+}
 

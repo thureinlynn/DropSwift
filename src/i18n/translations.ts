@@ -495,6 +495,12 @@ const EN = {
   addressFormatCustomizeBtn: 'Customize',
   addressFormatResetAutoBtn: 'Use auto',
   addressFormatFillAddressHint: 'Enter Address Line 1 above to generate this preview automatically.',
+  notificationsTitle: 'Package Updates',
+  notificationsUnreadCount: '{count} unread update(s)',
+  notificationsAllCaughtUp: 'All caught up',
+  markAllReadBtn: 'Mark all read',
+  notificationsEmptyTitle: 'No package updates yet',
+  notificationsEmptyDesc: 'You will see a notification here whenever your parcel status changes.',
 } as const;
 
 export type TranslationKey = keyof typeof EN;
@@ -993,6 +999,12 @@ const MY: Record<TranslationKey, string> = {
   addressFormatCustomizeBtn: 'ကိုယ်တိုင်ပြင်ရန်',
   addressFormatResetAutoBtn: 'Auto ပြန်သုံး',
   addressFormatFillAddressHint: 'ဤနမူနာကို အလိုအလျောက် ပြသရန် အပေါ်တွင် လိပ်စာ (လိုင်း ၁) အရင်ဖြည့်ပါ။',
+  notificationsTitle: 'ပါဆယ် အသိပေးချက်များ',
+  notificationsUnreadCount: 'မဖတ်ရသေးသော အပ်ဒိတ် {count} ခု',
+  notificationsAllCaughtUp: 'အားလုံး ဖတ်ပြီးပါပြီ',
+  markAllReadBtn: 'အားလုံး ဖတ်ပြီးမှတ်',
+  notificationsEmptyTitle: 'ပါဆယ် အပ်ဒိတ် မရှိသေးပါ',
+  notificationsEmptyDesc: 'သင့်ပါဆယ် အခြေအနေ ပြောင်းလဲသည့်အခါ ဤနေရာတွင် အသိပေးပါမည်။',
 };
 
 export function translate(

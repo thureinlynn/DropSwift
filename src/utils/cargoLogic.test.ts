@@ -4,6 +4,7 @@ import {
   applyAutoTripStatus,
   buildCalendarMonthGrid,
   buildDuplicatedTripDraft,
+  buildPackageStatusNotifications,
   buildStandardAddressFormat,
   resolveAddressFormatGuide,
   calculateBookingTotals,
@@ -698,6 +699,40 @@ test('resolveEffectiveTripStatus auto-transitions Open -> Closing Soon within 7 
   assert.equal(guarded.updatedTrip.status, 'arrived');
   assert.equal(guarded.dispatchedCount, 0);
 });
+
+test('buildPackageStatusNotifications extracts user status updates newest-first without initial booked noise', () => {
+  const seed = createSeedState();
+  const baseBooking = {
+    ...seed.bookings[0],
+    id: 'b-notif-1',
+    userId: 'user-a',
+    trackingCode: 'DS-TEST-0001',
+    timeline: [
+      { status: 'booked' as const, timestamp: '2026-12-20T08:00:00Z', location: 'Online', note: 'Booked' },
+      { status: 'received' as const, timestamp: '2026-12-21T09:00:00Z', location: 'Bangkok Hub', note: 'Parcel weighed' },
+      { status: 'in_transit' as const, timestamp: '2026-12-23T14:00:00Z', location: 'Air Cargo', note: 'Departed flight' },
+    ],
+  };
+  const otherUserBooking = {
+    ...seed.bookings[0],
+    id: 'b-notif-other',
+    userId: 'user-b',
+    trackingCode: 'DS-OTHER-0002',
+    timeline: [
+      { status: 'booked' as const, timestamp: '2026-12-20T08:00:00Z', location: 'Online', note: 'Booked' },
+      { status: 'delivered' as const, timestamp: '2026-12-24T12:00:00Z', location: 'Yangon', note: 'Delivered' },
+    ],
+  };
+
+  assert.deepEqual(buildPackageStatusNotifications([baseBooking], null), []);
+
+  const items = buildPackageStatusNotifications([baseBooking, otherUserBooking], 'user-a');
+  assert.equal(items.length, 2);
+  assert.equal(items[0].status, 'in_transit');
+  assert.equal(items[1].status, 'received');
+  assert.equal(items[0].trackingCode, 'DS-TEST-0001');
+});
+
 
 
 
