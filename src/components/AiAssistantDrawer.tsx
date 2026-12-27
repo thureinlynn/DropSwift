@@ -1025,7 +1025,7 @@ export function AiAssistantDrawer({
 
   const launcherPositionClass =
     variant === 'admin'
-      ? 'bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 lg:bottom-6 lg:right-6'
+      ? 'bottom-[calc(84px+env(safe-area-inset-bottom))] right-3 lg:bottom-6 lg:right-6'
       : 'bottom-[calc(82px+env(safe-area-inset-bottom))] right-3 md:bottom-6 md:right-6';
 
   const panelClass =
