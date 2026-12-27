@@ -132,6 +132,22 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function isPermissionDeniedError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  if (code === 'permission-denied') return true;
+  if (error instanceof Error) {
+    const lower = error.message.toLowerCase();
+    return (
+      lower.includes('missing or insufficient permissions') ||
+      lower.includes('permission-denied')
+    );
+  }
+  return false;
+}
+
 export function getFirebaseErrorMessage(error: unknown, fallback = 'Something went wrong.'): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error

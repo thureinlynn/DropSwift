@@ -411,3 +411,42 @@ html.dark .desktop-air-grid {
     transform: none;
   }
 }
+
+@media print {
+  @page {
+    margin: 10mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .print-receipt-root,
+  .print-receipt-root * {
+    visibility: visible !important;
+  }
+
+  .print-receipt-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
+
+  .print-receipt-thermal {
+    width: 80mm !important;
+    margin: 0 auto !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
+

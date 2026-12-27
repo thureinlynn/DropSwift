@@ -63,6 +63,7 @@ const STATUS_BADGE_CLASS: Record<PackageStatus, string> = {
   in_transit: 'bg-orange-50 text-[#DC501F] ring-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:ring-orange-700/40',
   ready_for_pickup: 'bg-teal-50 text-teal-800 ring-teal-200 dark:bg-teal-950/60 dark:text-teal-200 dark:ring-teal-700/40',
   delivered: 'bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:ring-emerald-700/40',
+  cancelled: 'bg-rose-50 text-rose-800 ring-rose-200 dark:bg-rose-950/60 dark:text-rose-200 dark:ring-rose-700/40',
 };
 
 function sanitizePhoneDigits(raw: string): string {

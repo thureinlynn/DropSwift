@@ -167,6 +167,21 @@ function mapBookingDoc(id: string, data: Record<string, unknown>): PackageBookin
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
     timeline: (Array.isArray(data.timeline) ? data.timeline : []) as PackageBooking['timeline'],
+    ...(data.bookingSource ? { bookingSource: data.bookingSource as PackageBooking['bookingSource'] } : {}),
+    ...(data.createdByAdminId ? { createdByAdminId: String(data.createdByAdminId) } : {}),
+    ...(typeof data.isWalkInCustomer === 'boolean' ? { isWalkInCustomer: data.isWalkInCustomer } : {}),
+    ...(data.customerEmail ? { customerEmail: String(data.customerEmail) } : {}),
+    ...(data.customerAddress ? { customerAddress: String(data.customerAddress) } : {}),
+    ...(typeof data.declaredValue === 'number' ? { declaredValue: data.declaredValue } : {}),
+    ...(data.dimensionsCm && typeof data.dimensionsCm === 'object'
+      ? { dimensionsCm: data.dimensionsCm as PackageBooking['dimensionsCm'] }
+      : {}),
+    ...(typeof data.volumetricWeightKg === 'number' ? { volumetricWeightKg: data.volumetricWeightKg } : {}),
+    ...(Array.isArray(data.addOns) ? { addOns: data.addOns as PackageBooking['addOns'] } : {}),
+    ...(data.adminNotes ? { adminNotes: String(data.adminNotes) } : {}),
+    ...(data.invoiceId ? { invoiceId: String(data.invoiceId) } : {}),
+    ...(data.paymentStatus ? { paymentStatus: data.paymentStatus as PackageBooking['paymentStatus'] } : {}),
+    ...(data.intakeStage ? { intakeStage: data.intakeStage as PackageBooking['intakeStage'] } : {}),
   };
 }
 
@@ -671,6 +686,7 @@ export async function updateBookingDoc(
       confirmedAt: booking.confirmedAt ? booking.confirmedAt.slice(0, 40) : deleteField(),
       confirmedBy: booking.confirmedBy ? booking.confirmedBy.slice(0, 120) : deleteField(),
       status: booking.status,
+      ...(booking.intakeStage ? { intakeStage: booking.intakeStage } : {}),
       timeline: booking.timeline.slice(0, 50).map((ev) =>
         stripUndefined(ev as unknown as Record<string, unknown>),
       ),

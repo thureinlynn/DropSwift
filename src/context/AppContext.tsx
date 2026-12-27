@@ -27,7 +27,21 @@ import {
   upsertFacilityDoc,
   upsertTripDoc,
 } from '../data/firestoreService';
-import { DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
+import {
+  bulkImportExpensesBatch,
+  bulkImportOfflineBookingsBatch,
+  closeCashShiftTransaction,
+  createAdminProxyBookingTransaction,
+  deleteExpenseTransaction,
+  openCashShiftTransaction,
+  recordPosPaymentTransaction,
+  saveExpenseTransaction,
+  savePosInvoiceTransaction,
+  subscribeAdminFinanceData,
+  updateBookingPosStageTransaction,
+  voidPosInvoiceTransaction,
+} from '../data/posFirestoreService';
+import { convertToMmk, DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
 import {
   auth,
   getFirebaseErrorMessage,
@@ -37,14 +51,28 @@ import {
 import type {
   AppDataState,
   AppSettings,
+  AuditLogEntry,
+  BookingAddOn,
+  BookingSource,
+  CashShift,
   CurrencyCode,
+  DiscountType,
+  ExpenseCategory,
+  ExpenseRecord,
   Facility,
+  Invoice,
+  InvoiceLineItem,
   PackageBooking,
   PackageItem,
   PackageStatus,
+  PaymentMethod,
+  PaymentRecord,
+  PaymentSplitPart,
+  PosIntakeStage,
   ShipmentTrip,
   UserAccount,
   UserGender,
+  VolumetricDimensions,
 } from '../types/domain';
 import {
   applyAutoTripStatus,
@@ -63,6 +91,13 @@ import {
   updateBookingStatusWithTimeline,
   validateBookingItems,
 } from '../utils/cargoLogic';
+import {
+  addMoney,
+  calculateLineItemTotal,
+  type CsvImportBookingRow,
+  type CsvImportExpenseRow,
+  roundCurrencyAmount,
+} from '../utils/posAccounting';
 
 const UI_PREFS_KEY = 'dropswift_ui_prefs_v1';
 
@@ -87,15 +122,92 @@ interface BookingCreateResult {
   error?: string;
 }
 
+interface AdminProxyBookingInput {
+  tripId: string;
+  existingUserId?: string;
+  isWalkInCustomer: boolean;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  customerAddress?: string;
+  deliveryNotes?: string;
+  adminNotes?: string;
+  bookingSource: BookingSource;
+  items: PackageItem[];
+  actualWeightKg?: number;
+  dimensionsCm?: VolumetricDimensions;
+  volumetricWeightKg?: number;
+  declaredValue?: number;
+  addOns?: BookingAddOn[];
+  discountType: DiscountType;
+  discountValue: number;
+  taxRatePercent: number;
+  dueDate?: string;
+  initialPayment?: {
+    amount: number;
+    method: PaymentMethod;
+    splitParts?: PaymentSplitPart[];
+    referenceNumber?: string;
+    notes?: string;
+  };
+}
+
+interface SavePosInvoiceInput {
+  bookingId: string;
+  invoiceId?: string;
+  lineItems: InvoiceLineItem[];
+  discountType: DiscountType;
+  discountValue: number;
+  taxRatePercent: number;
+  dueDate?: string;
+  notes?: string;
+  confirmedWeightKg?: number;
+}
+
+interface RecordPosPaymentInput {
+  invoiceId: string;
+  amount: number;
+  method: PaymentMethod;
+  splitParts?: PaymentSplitPart[];
+  referenceNumber?: string;
+  shiftId?: string;
+  isRefund?: boolean;
+  notes?: string;
+}
+
+interface SaveExpenseInput {
+  id?: string;
+  category: ExpenseCategory;
+  description: string;
+  amount: number;
+  currency: CurrencyCode;
+  tripId?: string;
+  shiftId?: string;
+  vendor?: string;
+  referenceNumber?: string;
+  incurredAt: string;
+}
+
 interface AppContextValue {
   isReady: boolean;
   isCatalogLoaded: boolean;
   catalogError: string | null;
+  financeError: string | null;
+  financePermissionDenied: boolean;
+  financeDeniedCollections: string[];
+  retryFinanceSubscription: () => void;
   emailVerified: boolean;
   state: AppDataState;
   sortedTrips: ShipmentTrip[];
   currentUser: UserAccount | null;
   facilitiesById: Record<string, Facility>;
+  // Admin POS & Finance Collections
+  invoices: Invoice[];
+  payments: PaymentRecord[];
+  expenses: ExpenseRecord[];
+  shifts: CashShift[];
+  auditLogs: AuditLogEntry[];
+  activeShift: CashShift | null;
   // Auth actions
   signInWithEmail: (email: string, password: string) => Promise<AuthResult>;
   signUpWithEmail: (name: string, email: string, password: string, phone: string) => Promise<AuthResult>;
@@ -145,6 +257,51 @@ interface AppContextValue {
   ) => Promise<{ arrivedCount: number; unmovedCount: number; tripCode: string } | null>;
   updateUserRole: (targetUserId: string, nextRole: 'user' | 'admin') => Promise<AuthResult>;
   seedInitialCatalog: () => Promise<{ ok: boolean; facilitiesCount?: number; tripsCount?: number; error?: string }>;
+  // Proxy Booking & POS Finance Actions
+  createAdminProxyBooking: (
+    input: AdminProxyBookingInput,
+  ) => Promise<{
+    ok: boolean;
+    booking?: PackageBooking;
+    invoice?: Invoice;
+    payment?: PaymentRecord;
+    error?: string;
+  }>;
+  savePosInvoice: (
+    input: SavePosInvoiceInput,
+  ) => Promise<{ ok: boolean; invoice?: Invoice; error?: string }>;
+  recordPosPayment: (
+    input: RecordPosPaymentInput,
+  ) => Promise<{ ok: boolean; invoice?: Invoice; payment?: PaymentRecord; error?: string }>;
+  voidPosInvoice: (invoiceId: string, reason?: string) => Promise<AuthResult>;
+  updateBookingPosStage: (
+    bookingId: string,
+    stage: PosIntakeStage,
+    location: string,
+    note?: string,
+    confirmedWeightKg?: number,
+  ) => Promise<AuthResult>;
+  openCashShift: (input: {
+    registerName: string;
+    currency: CurrencyCode;
+    openingFloat: number;
+    notes?: string;
+  }) => Promise<{ ok: boolean; shift?: CashShift; error?: string }>;
+  closeCashShift: (input: {
+    shiftId: string;
+    actualClosingCash: number;
+    notes?: string;
+  }) => Promise<{ ok: boolean; shift?: CashShift; error?: string }>;
+  saveExpense: (
+    input: SaveExpenseInput,
+  ) => Promise<{ ok: boolean; expense?: ExpenseRecord; error?: string }>;
+  deleteExpense: (expenseId: string) => Promise<AuthResult>;
+  bulkImportBookings: (
+    rows: CsvImportBookingRow[],
+  ) => Promise<{ ok: boolean; importedCount?: number; error?: string }>;
+  bulkImportExpenses: (
+    rows: CsvImportExpenseRow[],
+  ) => Promise<{ ok: boolean; importedCount?: number; error?: string }>;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -205,11 +362,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [trips, setTrips] = useState<ShipmentTrip[]>([]);
   const [bookings, setBookings] = useState<PackageBooking[]>([]);
   const [allUsers, setAllUsers] = useState<UserAccount[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [shifts, setShifts] = useState<CashShift[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [financeError, setFinanceError] = useState<string | null>(null);
+  const [financePermissionDenied, setFinancePermissionDenied] = useState(false);
+  const [financeDeniedCollections, setFinanceDeniedCollections] = useState<string[]>([]);
+  const [financeRetryTick, setFinanceRetryTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadUiPrefs());
+
+  const retryFinanceSubscription = useCallback(() => {
+    setFinanceError(null);
+    setFinancePermissionDenied(false);
+    setFinanceDeniedCollections([]);
+    setFinanceRetryTick((prev) => prev + 1);
+  }, []);
 
   const isReady = authReady;
   const emailVerified = Boolean(firebaseUser?.emailVerified);
   const isAdmin = currentUser?.role === 'admin';
+  const activeShift = useMemo(() => shifts.find((s) => s.status === 'open') ?? null, [shifts]);
 
   // Apply light/dark theme to document root
   useEffect(() => {
@@ -383,6 +557,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => unsub();
   }, [authReady, firebaseUser, isAdmin]);
 
+  // Subscribe to POS & Finance collections ONLY when signed in as admin
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAdmin) {
+      setInvoices([]);
+      setPayments([]);
+      setExpenses([]);
+      setShifts([]);
+      setAuditLogs([]);
+      setFinanceError(null);
+      setFinancePermissionDenied(false);
+      setFinanceDeniedCollections([]);
+      return;
+    }
+    setFinanceError(null);
+    setFinancePermissionDenied(false);
+    setFinanceDeniedCollections([]);
+
+    const unsub = subscribeAdminFinanceData({
+      onInvoices: setInvoices,
+      onPayments: setPayments,
+      onExpenses: setExpenses,
+      onShifts: setShifts,
+      onAuditLogs: setAuditLogs,
+      onSynced: (allHealthy) => {
+        if (allHealthy) {
+          setFinanceError(null);
+          setFinancePermissionDenied(false);
+          setFinanceDeniedCollections([]);
+        }
+      },
+      onError: (err, info) => {
+        const message = getFirebaseErrorMessage(err);
+        setFinanceError(message);
+        if (info?.permissionDenied) {
+          setFinancePermissionDenied(true);
+          setFinanceDeniedCollections(info.deniedCollections);
+        } else {
+          console.error('Finance subscription error:', message);
+        }
+      },
+    });
+    return () => unsub();
+  }, [authReady, firebaseUser, isAdmin, financeRetryTick]);
+
   const usersForState = useMemo(() => {
     if (isAdmin && allUsers.length > 0) {
       if (!currentUser?.avatarUrl) return allUsers;
@@ -551,6 +769,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCurrentUser(null);
     setBookings([]);
     setAllUsers([]);
+    setInvoices([]);
+    setPayments([]);
+    setExpenses([]);
+    setShifts([]);
+    setAuditLogs([]);
   }, []);
 
   const updateCurrentProfile = useCallback(
@@ -971,16 +1194,504 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isAdmin]);
 
+  const createAdminProxyBooking = useCallback(
+    async (input: AdminProxyBookingInput) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can create proxy bookings.' };
+      }
+      const trip = effectiveTrips.find((t) => t.id === input.tripId);
+      if (!trip) return { ok: false, error: 'Please select a valid shipment trip.' };
+      const facility = facilitiesById[trip.facilityId];
+      if (!facility) return { ok: false, error: 'Origin facility not found.' };
+      if (!validateBookingItems(input.items).ok) {
+        return { ok: false, error: 'Add at least one valid package item.' };
+      }
+      if (!input.customerName.trim() || input.customerPhone.trim().length < 3) {
+        return { ok: false, error: 'Customer name and phone number are required.' };
+      }
+
+      const effectiveFx =
+        facility.currency === 'MMK'
+          ? 1
+          : settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
+
+      const addOns = (input.addOns || []).filter((a) => a.label.trim() && a.amount >= 0);
+      const lineItems: InvoiceLineItem[] = [
+        ...input.items.map((item) => ({
+          id: `li-${item.id}`,
+          description: item.description ? `${item.itemType} (${item.description})` : item.itemType,
+          category: 'freight' as const,
+          quantity: item.quantity,
+          unit: item.unit,
+          unitPrice: item.unitRate,
+          lineTotal: roundCurrencyAmount(item.lineTotal, facility.currency),
+          taxable: true,
+        })),
+        ...addOns.map((addon) => ({
+          id: `li-${addon.id}`,
+          description: addon.label.trim(),
+          category: addon.label.toLowerCase().includes('insurance')
+            ? ('insurance' as const)
+            : addon.label.toLowerCase().includes('fragile')
+              ? ('fragile_handling' as const)
+              : addon.label.toLowerCase().includes('delivery') || addon.label.toLowerCase().includes('pickup')
+                ? ('local_delivery' as const)
+                : ('other' as const),
+          quantity: 1,
+          unit: 'flat',
+          unitPrice: roundCurrencyAmount(addon.amount, facility.currency),
+          lineTotal: roundCurrencyAmount(addon.amount, facility.currency),
+          taxable: true,
+        })),
+      ];
+
+      const subtotalItems = input.items.reduce(
+        (sum, it) => addMoney(sum, it.lineTotal, facility.currency),
+        0,
+      );
+      const addOnTotal = addOns.reduce(
+        (sum, a) => addMoney(sum, a.amount, facility.currency),
+        0,
+      );
+      const subtotal = addMoney(subtotalItems, addOnTotal, facility.currency);
+      const now = new Date().toISOString();
+      const trackingCode = generateTrackingCode(
+        trip.tripCode,
+        bookings.length,
+        bookings.map((b) => b.trackingCode),
+      );
+      const resolvedUserId =
+        !input.isWalkInCustomer && input.existingUserId
+          ? input.existingUserId
+          : `walkin-${Date.now().toString(36)}`;
+      const confirmedWeight =
+        input.actualWeightKg && input.actualWeightKg > 0
+          ? input.actualWeightKg
+          : input.volumetricWeightKg && input.volumetricWeightKg > 0
+            ? input.volumetricWeightKg
+            : calculateTotalWeightKg(input.items) || undefined;
+
+      const isReceivedAtCounter = Boolean(input.actualWeightKg && input.actualWeightKg > 0);
+      const bookingDraft: PackageBooking = {
+        id: `pkg-${Date.now()}`,
+        trackingCode,
+        tripId: trip.id,
+        facilityId: facility.id,
+        userId: resolvedUserId,
+        recipientName: input.customerName.trim(),
+        recipientPhone: input.customerPhone.trim(),
+        deliveryNotes: input.deliveryNotes?.trim() || undefined,
+        currency: facility.currency,
+        mmkFxRateSnapshot: effectiveFx,
+        items: input.items,
+        subtotal,
+        handlingFee: addOnTotal,
+        totalAmount: subtotal,
+        totalMmkSnapshot: convertToMmk(subtotal, facility.currency, effectiveFx),
+        pricingConfirmed: isReceivedAtCounter,
+        ...(confirmedWeight ? { confirmedWeightKg: confirmedWeight, confirmedAt: now, confirmedBy: currentUser.name } : {}),
+        status: isReceivedAtCounter ? 'received' : 'booked',
+        intakeStage: isReceivedAtCounter ? 'weighed_invoiced' : 'booked',
+        createdAt: now,
+        updatedAt: now,
+        timeline: [
+          {
+            status: isReceivedAtCounter ? 'received' : 'booked',
+            timestamp: now,
+            location: `${facility.city} Counter`,
+            note: `Admin proxy booking created by ${currentUser.name} (${input.bookingSource.replace('_', ' ')}).`,
+          },
+        ],
+        bookingSource: input.bookingSource,
+        createdByAdminId: currentUser.id,
+        isWalkInCustomer: input.isWalkInCustomer,
+        customerEmail: input.customerEmail?.trim() || undefined,
+        customerAddress: input.customerAddress?.trim() || undefined,
+        declaredValue: input.declaredValue && input.declaredValue > 0 ? input.declaredValue : undefined,
+        dimensionsCm: input.dimensionsCm,
+        volumetricWeightKg: input.volumetricWeightKg && input.volumetricWeightKg > 0 ? input.volumetricWeightKg : undefined,
+        addOns: addOns.length > 0 ? addOns : undefined,
+        adminNotes: input.adminNotes?.trim() || undefined,
+      };
+
+      try {
+        const res = await createAdminProxyBookingTransaction({
+          booking: bookingDraft,
+          lineItems,
+          discountType: input.discountType,
+          discountValue: input.discountValue,
+          taxRatePercent: input.taxRatePercent,
+          dueDate: input.dueDate,
+          invoiceNotes: input.adminNotes,
+          initialPayment: input.initialPayment,
+          activeShiftId: activeShift?.id,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true, ...res };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not create proxy booking.') };
+      }
+    },
+    [activeShift?.id, bookings, currentUser, effectiveTrips, facilitiesById, isAdmin, settings.customFxToMmk],
+  );
+
+  const savePosInvoice = useCallback(
+    async (input: SavePosInvoiceInput) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can issue POS invoices.' };
+      }
+      const booking = bookings.find((b) => b.id === input.bookingId);
+      if (!booking) return { ok: false, error: 'Booking not found.' };
+      const existingInvoice = input.invoiceId
+        ? invoices.find((inv) => inv.id === input.invoiceId) ?? null
+        : invoices.find((inv) => inv.bookingId === booking.id && inv.status !== 'void') ?? null;
+      try {
+        const invoice = await savePosInvoiceTransaction({
+          booking,
+          existingInvoice,
+          lineItems: input.lineItems,
+          discountType: input.discountType,
+          discountValue: input.discountValue,
+          taxRatePercent: input.taxRatePercent,
+          dueDate: input.dueDate,
+          notes: input.notes,
+          confirmedWeightKg: input.confirmedWeightKg,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true, invoice };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save invoice.') };
+      }
+    },
+    [bookings, currentUser, invoices, isAdmin],
+  );
+
+  const recordPosPayment = useCallback(
+    async (input: RecordPosPaymentInput) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can record POS payments.' };
+      }
+      const invoice = invoices.find((inv) => inv.id === input.invoiceId);
+      if (!invoice) return { ok: false, error: 'Invoice not found.' };
+      const booking = bookings.find((b) => b.id === invoice.bookingId);
+      if (!booking) return { ok: false, error: 'Linked booking not found.' };
+      try {
+        const result = await recordPosPaymentTransaction({
+          invoice,
+          booking,
+          amount: input.amount,
+          method: input.method,
+          splitParts: input.splitParts,
+          referenceNumber: input.referenceNumber,
+          shiftId: input.shiftId || activeShift?.id,
+          isRefund: input.isRefund,
+          notes: input.notes,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true, ...result };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not record payment.') };
+      }
+    },
+    [activeShift?.id, bookings, currentUser, invoices, isAdmin],
+  );
+
+  const voidPosInvoice = useCallback(
+    async (invoiceId: string, reason?: string): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can void invoices.' };
+      }
+      const invoice = invoices.find((inv) => inv.id === invoiceId);
+      if (!invoice) return { ok: false, error: 'Invoice not found.' };
+      try {
+        await voidPosInvoiceTransaction({
+          invoice,
+          reason,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not void invoice.') };
+      }
+    },
+    [currentUser, invoices, isAdmin],
+  );
+
+  const updateBookingPosStage = useCallback(
+    async (
+      bookingId: string,
+      stage: PosIntakeStage,
+      location: string,
+      note?: string,
+      confirmedWeightKg?: number,
+    ): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can update package lifecycle stages.' };
+      }
+      const booking = bookings.find((b) => b.id === bookingId);
+      if (!booking) return { ok: false, error: 'Booking not found.' };
+      try {
+        await updateBookingPosStageTransaction({
+          booking,
+          stage,
+          location,
+          note,
+          confirmedWeightKg,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update stage.') };
+      }
+    },
+    [bookings, currentUser, isAdmin],
+  );
+
+  const openCashShift = useCallback(
+    async (input: {
+      registerName: string;
+      currency: CurrencyCode;
+      openingFloat: number;
+      notes?: string;
+    }) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can open a cash drawer shift.' };
+      }
+      if (activeShift) {
+        return { ok: false, error: 'Close the active shift before opening a new one.' };
+      }
+      try {
+        const shift = await openCashShiftTransaction({
+          ...input,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true, shift };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not open shift.') };
+      }
+    },
+    [activeShift, currentUser, isAdmin],
+  );
+
+  const closeCashShift = useCallback(
+    async (input: { shiftId: string; actualClosingCash: number; notes?: string }) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can close a cash drawer shift.' };
+      }
+      const shift = shifts.find((s) => s.id === input.shiftId);
+      if (!shift) return { ok: false, error: 'Shift not found.' };
+      try {
+        const closed = await closeCashShiftTransaction({
+          shift,
+          actualClosingCash: input.actualClosingCash,
+          notes: input.notes,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true, shift: closed };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not close shift.') };
+      }
+    },
+    [currentUser, isAdmin, shifts],
+  );
+
+  const saveExpense = useCallback(
+    async (input: SaveExpenseInput) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can log expenses.' };
+      }
+      const trip = input.tripId ? effectiveTrips.find((t) => t.id === input.tripId) : undefined;
+      const fx =
+        input.currency === 'MMK'
+          ? 1
+          : settings.customFxToMmk[input.currency] || DEFAULT_FX_TO_MMK[input.currency];
+      try {
+        const expense = await saveExpenseTransaction({
+          id: input.id,
+          category: input.category,
+          description: input.description,
+          amount: input.amount,
+          currency: input.currency,
+          mmkFxRateSnapshot: fx,
+          tripId: trip?.id,
+          tripCode: trip?.tripCode,
+          shiftId: input.shiftId,
+          vendor: input.vendor,
+          referenceNumber: input.referenceNumber,
+          incurredAt: input.incurredAt,
+          actorNameOverride: currentUser.name,
+        });
+        return { ok: true, expense };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save expense.') };
+      }
+    },
+    [currentUser, effectiveTrips, isAdmin, settings.customFxToMmk],
+  );
+
+  const deleteExpense = useCallback(
+    async (expenseId: string): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can delete expenses.' };
+      }
+      const exp = expenses.find((e) => e.id === expenseId);
+      if (!exp) return { ok: false, error: 'Expense not found.' };
+      try {
+        await deleteExpenseTransaction(exp, currentUser.name);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not delete expense.') };
+      }
+    },
+    [currentUser, expenses, isAdmin],
+  );
+
+  const bulkImportBookings = useCallback(
+    async (rows: CsvImportBookingRow[]) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can bulk import bookings.' };
+      }
+      const validRows = rows.filter((r) => r.valid && r.tripId);
+      if (validRows.length === 0) {
+        return { ok: false, error: 'No valid booking rows to import.' };
+      }
+      const now = new Date().toISOString();
+      const payloads: PackageBooking[] = [];
+
+      for (let i = 0; i < validRows.length; i++) {
+        const row = validRows[i];
+        const trip = effectiveTrips.find((t) => t.id === row.tripId);
+        if (!trip) continue;
+        const facility = facilitiesById[trip.facilityId];
+        if (!facility) continue;
+        const fx =
+          facility.currency === 'MMK'
+            ? 1
+            : settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
+        const lineTotal = calculateLineItemTotal(row.weightKg, row.unitRate, facility.currency);
+        const mmkTotal = convertToMmk(lineTotal, facility.currency, fx);
+        payloads.push({
+          id: `pkg-imp-${Date.now()}-${i}`,
+          trackingCode: row.trackingCode,
+          tripId: trip.id,
+          facilityId: facility.id,
+          userId: `walkin-imp-${Date.now().toString(36)}-${i}`,
+          recipientName: row.customerName,
+          recipientPhone: row.customerPhone,
+          currency: facility.currency,
+          mmkFxRateSnapshot: fx,
+          items: [
+            {
+              id: `item-imp-${i}`,
+              rateCardItemId: trip.rateCard[0]?.id || 'csv-rate',
+              itemType: row.itemType,
+              unit: 'kg',
+              quantity: row.weightKg,
+              unitRate: row.unitRate,
+              lineTotal,
+            },
+          ],
+          subtotal: lineTotal,
+          handlingFee: 0,
+          totalAmount: lineTotal,
+          totalMmkSnapshot: mmkTotal,
+          pricingConfirmed: false,
+          status: 'booked',
+          intakeStage: 'booked',
+          bookingSource: row.source,
+          createdByAdminId: currentUser.id,
+          isWalkInCustomer: true,
+          customerEmail: row.customerEmail,
+          customerAddress: row.customerAddress,
+          adminNotes: row.notes,
+          createdAt: now,
+          updatedAt: now,
+          timeline: [
+            {
+              status: 'booked',
+              timestamp: now,
+              location: 'CSV Bulk Import',
+              note: `Imported via CSV by ${currentUser.name} (${row.source.replace('_', ' ')}).`,
+            },
+          ],
+        });
+      }
+
+      try {
+        const importedCount = await bulkImportOfflineBookingsBatch(payloads, currentUser.name);
+        return { ok: true, importedCount };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Bulk booking import failed.') };
+      }
+    },
+    [currentUser, effectiveTrips, facilitiesById, isAdmin, settings.customFxToMmk],
+  );
+
+  const bulkImportExpenses = useCallback(
+    async (rows: CsvImportExpenseRow[]) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can bulk import expenses.' };
+      }
+      const validRows = rows.filter((r) => r.valid);
+      if (validRows.length === 0) {
+        return { ok: false, error: 'No valid expense rows to import.' };
+      }
+      const now = new Date().toISOString();
+      const payloads: ExpenseRecord[] = validRows.map((row, i) => {
+        const fx =
+          row.currency === 'MMK'
+            ? 1
+            : settings.customFxToMmk[row.currency] || DEFAULT_FX_TO_MMK[row.currency];
+        return {
+          id: `exp-imp-${Date.now()}-${i}`,
+          category: row.category,
+          description: row.description,
+          amount: row.amount,
+          currency: row.currency,
+          mmkFxRateSnapshot: fx,
+          amountMmkSnapshot: convertToMmk(row.amount, row.currency, fx),
+          ...(row.tripId ? { tripId: row.tripId } : {}),
+          ...(row.tripCode ? { tripCode: row.tripCode } : {}),
+          ...(row.vendor ? { vendor: row.vendor } : {}),
+          ...(row.referenceNumber ? { referenceNumber: row.referenceNumber } : {}),
+          incurredAt: row.incurredAt,
+          createdByAdminId: currentUser.id,
+          createdByAdminName: currentUser.name,
+          createdAt: now,
+          updatedAt: now,
+        };
+      });
+
+      try {
+        const importedCount = await bulkImportExpensesBatch(payloads, currentUser.name);
+        return { ok: true, importedCount };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Bulk expense import failed.') };
+      }
+    },
+    [currentUser, isAdmin, settings.customFxToMmk],
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       isReady,
       isCatalogLoaded,
       catalogError,
+      financeError,
+      financePermissionDenied,
+      financeDeniedCollections,
+      retryFinanceSubscription,
       emailVerified,
       state,
       sortedTrips,
       currentUser,
       facilitiesById,
+      invoices,
+      payments,
+      expenses,
+      shifts,
+      auditLogs,
+      activeShift,
       signInWithEmail,
       signUpWithEmail,
       signInWithGoogle,
@@ -1001,16 +1712,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bulkArriveTrip,
       updateUserRole,
       seedInitialCatalog,
+      createAdminProxyBooking,
+      savePosInvoice,
+      recordPosPayment,
+      voidPosInvoice,
+      updateBookingPosStage,
+      openCashShift,
+      closeCashShift,
+      saveExpense,
+      deleteExpense,
+      bulkImportBookings,
+      bulkImportExpenses,
     }),
     [
       isReady,
       isCatalogLoaded,
       catalogError,
+      financeError,
+      financePermissionDenied,
+      financeDeniedCollections,
+      retryFinanceSubscription,
       emailVerified,
       state,
       sortedTrips,
       currentUser,
       facilitiesById,
+      invoices,
+      payments,
+      expenses,
+      shifts,
+      auditLogs,
+      activeShift,
       signInWithEmail,
       signUpWithEmail,
       signInWithGoogle,
@@ -1031,6 +1763,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bulkArriveTrip,
       updateUserRole,
       seedInitialCatalog,
+      createAdminProxyBooking,
+      savePosInvoice,
+      recordPosPayment,
+      voidPosInvoice,
+      updateBookingPosStage,
+      openCashShift,
+      closeCashShift,
+      saveExpense,
+      deleteExpense,
+      bulkImportBookings,
+      bulkImportExpenses,
     ],
   );
 

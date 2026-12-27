@@ -58,6 +58,7 @@ interface AdminOverviewPanelProps {
   };
   seedingCatalog: boolean;
   onSeedInitialCatalog: () => void;
+  onOpenProxyBooking: () => void;
   onOpenNewFacility: () => void;
   onEditFacility: (facility: Facility) => void;
   onOpenNewTrip: (dateKey?: string) => void;
@@ -65,7 +66,7 @@ interface AdminOverviewPanelProps {
   onDuplicateTrip: (trip: ShipmentTrip) => void;
   onBulkDispatch: (trip: ShipmentTrip) => void;
   onBulkArrive: (trip: ShipmentTrip) => void;
-  onNavigateTab: (tab: 'facilities' | 'trips' | 'bookings') => void;
+  onNavigateTab: (tab: 'pos' | 'facilities' | 'trips' | 'bookings') => void;
   onOpenBookingsFilter: (opts: { status?: 'all' | PackageStatus; search?: string }) => void;
 }
 
@@ -77,6 +78,7 @@ export function AdminOverviewPanel({
   metrics,
   seedingCatalog,
   onSeedInitialCatalog,
+  onOpenProxyBooking,
   onOpenNewFacility,
   onEditFacility,
   onOpenNewTrip,
@@ -286,6 +288,13 @@ export function AdminOverviewPanel({
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenProxyBooking}
+            className="pressable inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0B3C5D] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+          >
+            {t('newBookingOnBehalf')}
+          </button>
           <button
             type="button"
             onClick={onOpenNewFacility}

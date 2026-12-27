@@ -22,6 +22,7 @@ export const STATUS_LABELS: Record<PackageStatus, string> = {
   in_transit: 'In Transit',
   ready_for_pickup: 'Ready for Pickup',
   delivered: 'Delivered',
+  cancelled: 'Cancelled',
 };
 
 export const TRIP_STATUS_LABELS: Record<ShipmentTrip['status'], string> = {

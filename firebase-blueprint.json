@@ -7,11 +7,11 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "code": { "type": "string", "minLength": 2, "maxLength": 20 },
-        "region": { "type": "string", "enum": ["US", "EU", "JP", "KR", "SG", "CN", "TH"] },
+        "region": { "type": "string", "enum": ["US", "EU", "JP", "KR", "SG", "CN", "TH", "MM"] },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "city": { "type": "string", "minLength": 1, "maxLength": 80 },
         "country": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB"] },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB", "MMK"] },
         "mmkFxRate": { "type": "number" },
         "facilityAddress": { "type": "string", "minLength": 4, "maxLength": 400 },
         "pickupAddress": { "type": "string", "maxLength": 400 },
@@ -48,7 +48,7 @@
     },
     "PackageBooking": {
       "title": "PackageBooking",
-      "description": "Customer parcel booking with PII recipient info, hub weigh-in confirmation state, and timeline.",
+      "description": "Customer or Admin-proxy parcel booking with PII recipient info, weigh-in state, volumetric details, and POS link.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -59,7 +59,7 @@
         "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "recipientPhone": { "type": "string", "minLength": 3, "maxLength": 40 },
         "deliveryNotes": { "type": "string", "maxLength": 600 },
-        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB"] },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB", "MMK"] },
         "mmkFxRateSnapshot": { "type": "number" },
         "items": { "type": "array", "description": "Bounded array of 1..50 PackageItem maps." },
         "subtotal": { "type": "number" },
@@ -70,8 +70,21 @@
         "confirmedWeightKg": { "type": "number" },
         "confirmedAt": { "type": "string", "maxLength": 40 },
         "confirmedBy": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "enum": ["booked", "received", "in_transit", "ready_for_pickup", "delivered"] },
+        "status": { "type": "string", "enum": ["booked", "received", "in_transit", "ready_for_pickup", "delivered", "cancelled"] },
         "timeline": { "type": "array", "description": "Bounded array of 1..50 TrackingEvent maps." },
+        "bookingSource": { "type": "string", "enum": ["app", "walk_in", "phone", "social_media"] },
+        "createdByAdminId": { "type": "string", "maxLength": 128 },
+        "isWalkInCustomer": { "type": "boolean" },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "customerAddress": { "type": "string", "maxLength": 400 },
+        "declaredValue": { "type": "number" },
+        "dimensionsCm": { "type": "object" },
+        "volumetricWeightKg": { "type": "number" },
+        "addOns": { "type": "array" },
+        "adminNotes": { "type": "string", "maxLength": 800 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "partial", "paid", "refunded", "void"] },
+        "intakeStage": { "type": "string", "enum": ["booked", "received_warehouse", "weighed_invoiced", "paid", "in_transit", "arrived", "ready_for_pickup", "delivered", "cancelled"] },
         "createdAt": { "type": "object", "format": "timestamp" },
         "updatedAt": { "type": "object", "format": "timestamp" }
       },
@@ -119,6 +132,160 @@
         "updatedAt": { "type": "object", "format": "timestamp" }
       },
       "required": ["customFxToMmk", "updatedAt"]
+    },
+    "Counter": {
+      "title": "Counter",
+      "description": "Atomic sequence counter used inside Firestore transactions for sequential POS invoice numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seq": { "type": "number" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "seq", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "POS itemized customer invoice with discounts, taxes, paid/balance amounts, and FX snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "tripId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "bookingSource": { "type": "string", "enum": ["app", "walk_in", "phone", "social_media"] },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB", "MMK"] },
+        "mmkFxRateSnapshot": { "type": "number" },
+        "lineItems": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["flat", "percent"] },
+        "discountValue": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxRatePercent": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "status": { "type": "string", "enum": ["unpaid", "partial", "paid", "refunded", "void"] },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdByAdminId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByAdminName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedByAdminId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "invoiceNumber", "bookingId", "trackingCode", "tripId", "userId", "customerName", "customerPhone", "bookingSource", "currency", "mmkFxRateSnapshot", "lineItems", "subtotal", "discountType", "discountValue", "discountAmount", "taxRatePercent", "taxAmount", "grandTotal", "paidAmount", "balanceDue", "status", "createdByAdminId", "createdByAdminName", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Immutable POS payment receipt or refund entry linked to an invoice and optional cash drawer shift.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "invoiceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "tripId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB", "MMK"] },
+        "mmkFxRateSnapshot": { "type": "number" },
+        "amount": { "type": "number" },
+        "amountMmkSnapshot": { "type": "number" },
+        "method": { "type": "string", "enum": ["cash", "bank_transfer", "card", "mobile_wallet", "split"] },
+        "splitParts": { "type": "array" },
+        "referenceNumber": { "type": "string", "maxLength": 120 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "isRefund": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "receivedByAdminId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "receivedByAdminName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "paidAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "createdAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "receiptNumber", "invoiceId", "invoiceNumber", "bookingId", "trackingCode", "tripId", "userId", "customerName", "currency", "mmkFxRateSnapshot", "amount", "amountMmkSnapshot", "method", "isRefund", "receivedByAdminId", "receivedByAdminName", "paidAt", "createdAt"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Operational expense (linehaul, customs, packaging, fuel, staff, rent, misc) optionally linked to a Trip or Shift.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["air_sea_linehaul", "customs", "packaging", "fuel", "staff", "rent", "misc"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB", "MMK"] },
+        "mmkFxRateSnapshot": { "type": "number" },
+        "amountMmkSnapshot": { "type": "number" },
+        "tripId": { "type": "string", "maxLength": 128 },
+        "tripCode": { "type": "string", "maxLength": 40 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "vendor": { "type": "string", "maxLength": 120 },
+        "referenceNumber": { "type": "string", "maxLength": 120 },
+        "incurredAt": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "createdByAdminId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByAdminName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "category", "description", "amount", "currency", "mmkFxRateSnapshot", "amountMmkSnapshot", "incurredAt", "createdByAdminId", "createdByAdminName", "createdAt", "updatedAt"]
+    },
+    "CashShift": {
+      "title": "CashShift",
+      "description": "Daily POS cash drawer shift tracking opening float, method totals, petty cash, and closing variance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "JPY", "KRW", "SGD", "CNY", "THB", "MMK"] },
+        "openedByAdminId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "openedByAdminName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "openedAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "openingFloat": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "closedByAdminId": { "type": "string", "maxLength": 128 },
+        "closedByAdminName": { "type": "string", "maxLength": 120 },
+        "closedAt": { "type": "string", "maxLength": 40 },
+        "expectedClosingCash": { "type": "number" },
+        "actualClosingCash": { "type": "number" },
+        "variance": { "type": "number" },
+        "cashCollected": { "type": "number" },
+        "transferCollected": { "type": "number" },
+        "cardCollected": { "type": "number" },
+        "walletCollected": { "type": "number" },
+        "cashRefunds": { "type": "number" },
+        "pettyCashTotal": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "registerName", "currency", "openedByAdminId", "openedByAdminName", "openedAt", "openingFloat", "status", "cashCollected", "transferCollected", "cardCollected", "walletCollected", "cashRefunds", "pettyCashTotal", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable admin audit trail of all financial, proxy booking, invoice, payment, and shift operations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "entityType": { "type": "string", "enum": ["booking", "invoice", "payment", "expense", "shift", "import"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "actorAdminId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorAdminName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "details": { "type": "string", "maxLength": 1200 },
+        "createdAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "action", "entityType", "entityId", "entityLabel", "actorAdminId", "actorAdminName", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -132,7 +299,7 @@
     },
     "/bookings/{bookingId}": {
       "schema": { "$ref": "#/entities/PackageBooking" },
-      "description": "Customer parcel bookings (PII restricted to owner or admin). Hub confirms pricing on receipt."
+      "description": "Customer and admin-proxy parcel bookings (PII restricted to owner or admin)."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
@@ -145,6 +312,30 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/GlobalSettings" },
       "description": "Global FX settings document (`global`). Public read, admin write."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Atomic POS invoice sequence counters. Strictly admin-only."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Itemized POS invoices and accounts receivable ledger. Strictly admin-only."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Immutable POS payment receipts and refund entries. Strictly admin-only."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Operational expenses linked by category and optional Trip ID or Shift ID. Strictly admin-only."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/CashShift" },
+      "description": "Cash drawer open/close shift records. Strictly admin-only."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable financial & operational audit trail (admin read/create only; update/delete forbidden)."
     }
   }
 }

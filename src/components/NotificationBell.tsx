@@ -40,6 +40,7 @@ const STATUS_DOT_COLOR: Record<PackageStatus, string> = {
   in_transit: 'bg-[#F26430]',
   ready_for_pickup: 'bg-teal-500',
   delivered: 'bg-emerald-500',
+  cancelled: 'bg-rose-500',
 };
 
 interface NotificationBellProps {

@@ -9,7 +9,210 @@ export type PackageStatus =
   | 'received'
   | 'in_transit'
   | 'ready_for_pickup'
-  | 'delivered';
+  | 'delivered'
+  | 'cancelled';
+
+export type PosIntakeStage =
+  | 'booked'
+  | 'received_warehouse'
+  | 'weighed_invoiced'
+  | 'paid'
+  | 'in_transit'
+  | 'arrived'
+  | 'ready_for_pickup'
+  | 'delivered'
+  | 'cancelled';
+
+export type BookingSource = 'app' | 'walk_in' | 'phone' | 'social_media';
+
+export interface VolumetricDimensions {
+  length: number;
+  width: number;
+  height: number;
+}
+
+export interface BookingAddOn {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+export type InvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'refunded' | 'void';
+
+export type DiscountType = 'flat' | 'percent';
+
+export type InvoiceLineCategory =
+  | 'freight'
+  | 'weight_adjustment'
+  | 'repackaging'
+  | 'customs_duty'
+  | 'storage'
+  | 'local_delivery'
+  | 'insurance'
+  | 'fragile_handling'
+  | 'refund_adjustment'
+  | 'other';
+
+export interface InvoiceLineItem {
+  id: string;
+  description: string;
+  category: InvoiceLineCategory;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  lineTotal: number;
+  taxable?: boolean;
+}
+
+export interface Invoice {
+  id: string;
+  invoiceNumber: string;
+  bookingId: string;
+  trackingCode: string;
+  tripId: string;
+  userId: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  bookingSource: BookingSource;
+  currency: CurrencyCode;
+  mmkFxRateSnapshot: number;
+  lineItems: InvoiceLineItem[];
+  subtotal: number;
+  discountType: DiscountType;
+  discountValue: number;
+  discountAmount: number;
+  taxRatePercent: number;
+  taxAmount: number;
+  grandTotal: number;
+  paidAmount: number;
+  balanceDue: number;
+  status: InvoiceStatus;
+  dueDate?: string;
+  notes?: string;
+  createdByAdminId: string;
+  createdByAdminName: string;
+  updatedByAdminId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PaymentMethod = 'cash' | 'bank_transfer' | 'card' | 'mobile_wallet' | 'split';
+
+export interface PaymentSplitPart {
+  method: Exclude<PaymentMethod, 'split'>;
+  amount: number;
+  referenceNumber?: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  receiptNumber: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  bookingId: string;
+  trackingCode: string;
+  tripId: string;
+  userId: string;
+  customerName: string;
+  currency: CurrencyCode;
+  mmkFxRateSnapshot: number;
+  amount: number;
+  amountMmkSnapshot: number;
+  method: PaymentMethod;
+  splitParts?: PaymentSplitPart[];
+  referenceNumber?: string;
+  shiftId?: string;
+  isRefund: boolean;
+  notes?: string;
+  receivedByAdminId: string;
+  receivedByAdminName: string;
+  paidAt: string;
+  createdAt: string;
+}
+
+export type ExpenseCategory =
+  | 'air_sea_linehaul'
+  | 'customs'
+  | 'packaging'
+  | 'fuel'
+  | 'staff'
+  | 'rent'
+  | 'misc';
+
+export interface ExpenseRecord {
+  id: string;
+  category: ExpenseCategory;
+  description: string;
+  amount: number;
+  currency: CurrencyCode;
+  mmkFxRateSnapshot: number;
+  amountMmkSnapshot: number;
+  tripId?: string;
+  tripCode?: string;
+  shiftId?: string;
+  vendor?: string;
+  referenceNumber?: string;
+  incurredAt: string;
+  createdByAdminId: string;
+  createdByAdminName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CashShift {
+  id: string;
+  registerName: string;
+  currency: CurrencyCode;
+  openedByAdminId: string;
+  openedByAdminName: string;
+  openedAt: string;
+  openingFloat: number;
+  status: 'open' | 'closed';
+  closedByAdminId?: string;
+  closedByAdminName?: string;
+  closedAt?: string;
+  expectedClosingCash?: number;
+  actualClosingCash?: number;
+  variance?: number;
+  cashCollected: number;
+  transferCollected: number;
+  cardCollected: number;
+  walletCollected: number;
+  cashRefunds: number;
+  pettyCashTotal: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AuditActionType =
+  | 'proxy_booking_created'
+  | 'invoice_created'
+  | 'invoice_updated'
+  | 'invoice_discounted'
+  | 'invoice_voided'
+  | 'payment_recorded'
+  | 'payment_refunded'
+  | 'expense_logged'
+  | 'expense_deleted'
+  | 'shift_opened'
+  | 'shift_closed'
+  | 'package_status_changed'
+  | 'bulk_csv_imported';
+
+export interface AuditLogEntry {
+  id: string;
+  action: AuditActionType;
+  entityType: 'booking' | 'invoice' | 'payment' | 'expense' | 'shift' | 'import';
+  entityId: string;
+  entityLabel: string;
+  actorAdminId: string;
+  actorAdminName: string;
+  summary: string;
+  details?: string;
+  createdAt: string;
+}
 
 export type UserRole = 'user' | 'admin';
 
@@ -100,6 +303,20 @@ export interface PackageBooking {
   createdAt: string;
   updatedAt: string;
   timeline: TrackingEvent[];
+  // Proxy Booking & POS Extensions (optional for backwards compatibility)
+  bookingSource?: BookingSource;
+  createdByAdminId?: string;
+  isWalkInCustomer?: boolean;
+  customerEmail?: string;
+  customerAddress?: string;
+  declaredValue?: number;
+  dimensionsCm?: VolumetricDimensions;
+  volumetricWeightKg?: number;
+  addOns?: BookingAddOn[];
+  adminNotes?: string;
+  invoiceId?: string;
+  paymentStatus?: InvoiceStatus;
+  intakeStage?: PosIntakeStage;
 }
 
 export interface UserAccount {

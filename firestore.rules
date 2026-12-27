@@ -48,6 +48,14 @@ service cloud.firestore {
       return !(key in data) || (data[key] is number && data[key] >= 0);
     }
 
+    function isOptionalSignedNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
     function isSupportedCurrency(val) {
       return val in ['USD', 'EUR', 'JPY', 'KRW', 'SGD', 'CNY', 'THB', 'MMK'];
     }
@@ -61,7 +69,32 @@ service cloud.firestore {
     }
 
     function isPackageStatus(val) {
-      return val in ['booked', 'received', 'in_transit', 'ready_for_pickup', 'delivered'];
+      return val in ['booked', 'received', 'in_transit', 'ready_for_pickup', 'delivered', 'cancelled'];
+    }
+
+    function isBookingSource(val) {
+      return val in ['app', 'walk_in', 'phone', 'social_media'];
+    }
+
+    function isInvoiceStatus(val) {
+      return val in ['unpaid', 'partial', 'paid', 'refunded', 'void'];
+    }
+
+    function isPosIntakeStage(val) {
+      return val in [
+        'booked', 'received_warehouse', 'weighed_invoiced', 'paid',
+        'in_transit', 'arrived', 'ready_for_pickup', 'delivered', 'cancelled'
+      ];
+    }
+
+    function isPaymentMethod(val) {
+      return val in ['cash', 'bank_transfer', 'card', 'mobile_wallet', 'split'];
+    }
+
+    function isExpenseCategory(val) {
+      return val in [
+        'air_sea_linehaul', 'customs', 'packaging', 'fuel', 'staff', 'rent', 'misc'
+      ];
     }
 
     // ────────────────────────────────────────────────────────────────────
@@ -138,6 +171,10 @@ service cloud.firestore {
           'mmkFxRateSnapshot', 'items', 'subtotal', 'handlingFee', 'totalAmount',
           'totalMmkSnapshot', 'pricingConfirmed', 'confirmedWeightKg',
           'confirmedAt', 'confirmedBy', 'status', 'timeline',
+          'bookingSource', 'createdByAdminId', 'isWalkInCustomer',
+          'customerEmail', 'customerAddress', 'declaredValue',
+          'dimensionsCm', 'volumetricWeightKg', 'addOns', 'adminNotes',
+          'invoiceId', 'paymentStatus', 'intakeStage',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -162,6 +199,19 @@ service cloud.firestore {
         && isOptionalString(data, 'confirmedBy', 120)
         && isPackageStatus(data.status)
         && data.timeline is list && data.timeline.size() >= 1 && data.timeline.size() <= 50 && data.timeline[0] is map
+        && (!('bookingSource' in data) || isBookingSource(data.bookingSource))
+        && isOptionalString(data, 'createdByAdminId', 128)
+        && isOptionalBool(data, 'isWalkInCustomer')
+        && isOptionalString(data, 'customerEmail', 160)
+        && isOptionalString(data, 'customerAddress', 400)
+        && isOptionalNumber(data, 'declaredValue')
+        && (!('dimensionsCm' in data) || data.dimensionsCm is map)
+        && isOptionalNumber(data, 'volumetricWeightKg')
+        && (!('addOns' in data) || (data.addOns is list && data.addOns.size() <= 20 && (data.addOns.size() == 0 || data.addOns[0] is map)))
+        && isOptionalString(data, 'adminNotes', 800)
+        && isOptionalString(data, 'invoiceId', 128)
+        && (!('paymentStatus' in data) || isInvoiceStatus(data.paymentStatus))
+        && (!('intakeStage' in data) || isPosIntakeStage(data.intakeStage))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -206,6 +256,193 @@ service cloud.firestore {
         && data.keys().hasOnly(['customFxToMmk', 'updatedAt'])
         && data.customFxToMmk is map
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['id', 'seq', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'seq', 'updatedAt'])
+        && isValidId(data.id)
+        && data.seq is number && data.seq >= 0 && data.seq <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'id', 'invoiceNumber', 'bookingId', 'trackingCode', 'tripId', 'userId',
+          'customerName', 'customerPhone', 'bookingSource', 'currency', 'mmkFxRateSnapshot',
+          'lineItems', 'subtotal', 'discountType', 'discountValue', 'discountAmount',
+          'taxRatePercent', 'taxAmount', 'grandTotal', 'paidAmount', 'balanceDue',
+          'status', 'createdByAdminId', 'createdByAdminName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'invoiceNumber', 'bookingId', 'trackingCode', 'tripId', 'userId',
+          'customerName', 'customerPhone', 'customerEmail', 'bookingSource', 'currency',
+          'mmkFxRateSnapshot', 'lineItems', 'subtotal', 'discountType', 'discountValue',
+          'discountAmount', 'taxRatePercent', 'taxAmount', 'grandTotal', 'paidAmount',
+          'balanceDue', 'status', 'dueDate', 'notes', 'createdByAdminId',
+          'createdByAdminName', 'updatedByAdminId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 4 && data.invoiceNumber.size() <= 40
+        && isValidId(data.bookingId)
+        && data.trackingCode is string && data.trackingCode.size() >= 4 && data.trackingCode.size() <= 40
+        && isValidId(data.tripId)
+        && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() >= 3 && data.customerPhone.size() <= 40
+        && isOptionalString(data, 'customerEmail', 160)
+        && isBookingSource(data.bookingSource)
+        && isSupportedCurrency(data.currency)
+        && data.mmkFxRateSnapshot is number && data.mmkFxRateSnapshot > 0
+        && data.lineItems is list && data.lineItems.size() <= 60
+        && (data.lineItems.size() == 0 || data.lineItems[0] is map)
+        && data.subtotal is number
+        && data.discountType in ['flat', 'percent']
+        && data.discountValue is number && data.discountValue >= 0
+        && data.discountAmount is number && data.discountAmount >= 0
+        && data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100
+        && data.taxAmount is number && data.taxAmount >= 0
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.paidAmount is number && data.paidAmount >= 0
+        && data.balanceDue is number && data.balanceDue >= 0
+        && isInvoiceStatus(data.status)
+        && isOptionalString(data, 'dueDate', 40)
+        && isOptionalString(data, 'notes', 800)
+        && data.createdByAdminId is string && data.createdByAdminId.size() >= 1 && data.createdByAdminId.size() <= 128
+        && data.createdByAdminName is string && data.createdByAdminName.size() >= 1 && data.createdByAdminName.size() <= 120
+        && isOptionalString(data, 'updatedByAdminId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll([
+          'id', 'receiptNumber', 'invoiceId', 'invoiceNumber', 'bookingId', 'trackingCode',
+          'tripId', 'userId', 'customerName', 'currency', 'mmkFxRateSnapshot',
+          'amount', 'amountMmkSnapshot', 'method', 'isRefund',
+          'receivedByAdminId', 'receivedByAdminName', 'paidAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'receiptNumber', 'invoiceId', 'invoiceNumber', 'bookingId', 'trackingCode',
+          'tripId', 'userId', 'customerName', 'currency', 'mmkFxRateSnapshot',
+          'amount', 'amountMmkSnapshot', 'method', 'splitParts', 'referenceNumber',
+          'shiftId', 'isRefund', 'notes', 'receivedByAdminId', 'receivedByAdminName',
+          'paidAt', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.receiptNumber is string && data.receiptNumber.size() >= 4 && data.receiptNumber.size() <= 40
+        && isValidId(data.invoiceId)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 4 && data.invoiceNumber.size() <= 40
+        && isValidId(data.bookingId)
+        && data.trackingCode is string && data.trackingCode.size() >= 4 && data.trackingCode.size() <= 40
+        && isValidId(data.tripId)
+        && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && isSupportedCurrency(data.currency)
+        && data.mmkFxRateSnapshot is number && data.mmkFxRateSnapshot > 0
+        && data.amount is number && data.amount > 0
+        && data.amountMmkSnapshot is number && data.amountMmkSnapshot >= 0
+        && isPaymentMethod(data.method)
+        && (!('splitParts' in data) || (data.splitParts is list && data.splitParts.size() <= 10 && (data.splitParts.size() == 0 || data.splitParts[0] is map)))
+        && isOptionalString(data, 'referenceNumber', 120)
+        && isOptionalString(data, 'shiftId', 128)
+        && data.isRefund is bool
+        && isOptionalString(data, 'notes', 600)
+        && data.receivedByAdminId is string && data.receivedByAdminId.size() >= 1 && data.receivedByAdminId.size() <= 128
+        && data.receivedByAdminName is string && data.receivedByAdminName.size() >= 1 && data.receivedByAdminName.size() <= 120
+        && data.paidAt is string && data.paidAt.size() >= 10 && data.paidAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpenseRecord(data) {
+      return data.keys().hasAll([
+          'id', 'category', 'description', 'amount', 'currency', 'mmkFxRateSnapshot',
+          'amountMmkSnapshot', 'incurredAt', 'createdByAdminId', 'createdByAdminName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'category', 'description', 'amount', 'currency', 'mmkFxRateSnapshot',
+          'amountMmkSnapshot', 'tripId', 'tripCode', 'shiftId', 'vendor',
+          'referenceNumber', 'incurredAt', 'createdByAdminId', 'createdByAdminName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isExpenseCategory(data.category)
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && data.amount is number && data.amount > 0
+        && isSupportedCurrency(data.currency)
+        && data.mmkFxRateSnapshot is number && data.mmkFxRateSnapshot > 0
+        && data.amountMmkSnapshot is number && data.amountMmkSnapshot >= 0
+        && isOptionalString(data, 'tripId', 128)
+        && isOptionalString(data, 'tripCode', 40)
+        && isOptionalString(data, 'shiftId', 128)
+        && isOptionalString(data, 'vendor', 120)
+        && isOptionalString(data, 'referenceNumber', 120)
+        && data.incurredAt is string && data.incurredAt.size() >= 8 && data.incurredAt.size() <= 40
+        && data.createdByAdminId is string && data.createdByAdminId.size() >= 1 && data.createdByAdminId.size() <= 128
+        && data.createdByAdminName is string && data.createdByAdminName.size() >= 1 && data.createdByAdminName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCashShift(data) {
+      return data.keys().hasAll([
+          'id', 'registerName', 'currency', 'openedByAdminId', 'openedByAdminName',
+          'openedAt', 'openingFloat', 'status', 'cashCollected', 'transferCollected',
+          'cardCollected', 'walletCollected', 'cashRefunds', 'pettyCashTotal',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'registerName', 'currency', 'openedByAdminId', 'openedByAdminName',
+          'openedAt', 'openingFloat', 'status', 'closedByAdminId', 'closedByAdminName',
+          'closedAt', 'expectedClosingCash', 'actualClosingCash', 'variance',
+          'cashCollected', 'transferCollected', 'cardCollected', 'walletCollected',
+          'cashRefunds', 'pettyCashTotal', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.registerName is string && data.registerName.size() >= 1 && data.registerName.size() <= 80
+        && isSupportedCurrency(data.currency)
+        && data.openedByAdminId is string && data.openedByAdminId.size() >= 1 && data.openedByAdminId.size() <= 128
+        && data.openedByAdminName is string && data.openedByAdminName.size() >= 1 && data.openedByAdminName.size() <= 120
+        && data.openedAt is string && data.openedAt.size() >= 10 && data.openedAt.size() <= 40
+        && data.openingFloat is number && data.openingFloat >= 0
+        && data.status in ['open', 'closed']
+        && isOptionalString(data, 'closedByAdminId', 128)
+        && isOptionalString(data, 'closedByAdminName', 120)
+        && isOptionalString(data, 'closedAt', 40)
+        && isOptionalSignedNumber(data, 'expectedClosingCash')
+        && isOptionalNumber(data, 'actualClosingCash')
+        && isOptionalSignedNumber(data, 'variance')
+        && data.cashCollected is number && data.cashCollected >= 0
+        && data.transferCollected is number && data.transferCollected >= 0
+        && data.cardCollected is number && data.cardCollected >= 0
+        && data.walletCollected is number && data.walletCollected >= 0
+        && data.cashRefunds is number && data.cashRefunds >= 0
+        && data.pettyCashTotal is number && data.pettyCashTotal >= 0
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'action', 'entityType', 'entityId', 'entityLabel',
+          'actorAdminId', 'actorAdminName', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'action', 'entityType', 'entityId', 'entityLabel',
+          'actorAdminId', 'actorAdminName', 'summary', 'details', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 60
+        && data.entityType in ['booking', 'invoice', 'payment', 'expense', 'shift', 'import']
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.entityLabel is string && data.entityLabel.size() >= 1 && data.entityLabel.size() <= 160
+        && data.actorAdminId is string && data.actorAdminId.size() >= 1 && data.actorAdminId.size() <= 128
+        && data.actorAdminName is string && data.actorAdminName.size() >= 1 && data.actorAdminName.size() <= 120
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && isOptionalString(data, 'details', 1200)
+        && data.createdAt is timestamp;
     }
 
     // ────────────────────────────────────────────────────────────────────
@@ -314,7 +551,7 @@ service cloud.firestore {
     }
 
     // ────────────────────────────────────────────────────────────────────
-    // Package Bookings (PII Isolated; No Client Price Confirmation)
+    // Package Bookings (PII Isolated; Customers Strictly Locked to Own App Bookings)
     // ────────────────────────────────────────────────────────────────────
     match /bookings/{bookingId} {
       allow get: if isSignedIn() && isValidId(bookingId)
@@ -323,16 +560,31 @@ service cloud.firestore {
         && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming())
         && incoming().id == bookingId
-        && incoming().userId == request.auth.uid
-        && incoming().status == 'booked'
-        && incoming().pricingConfirmed == false
-        && !('confirmedWeightKg' in incoming())
-        && !('confirmedAt' in incoming())
-        && !('confirmedBy' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/trips/$(incoming().tripId))
-        && exists(/databases/$(database)/documents/facilities/$(incoming().facilityId));
+        && exists(/databases/$(database)/documents/facilities/$(incoming().facilityId))
+        && (
+          (
+            isAdmin()
+            && incoming().createdByAdminId == request.auth.uid
+          )
+          || (
+            incoming().userId == request.auth.uid
+            && incoming().status == 'booked'
+            && incoming().pricingConfirmed == false
+            && !('confirmedWeightKg' in incoming())
+            && !('confirmedAt' in incoming())
+            && !('confirmedBy' in incoming())
+            && !('createdByAdminId' in incoming())
+            && !('isWalkInCustomer' in incoming())
+            && !('adminNotes' in incoming())
+            && !('invoiceId' in incoming())
+            && !('paymentStatus' in incoming())
+            && !('intakeStage' in incoming())
+            && (!('bookingSource' in incoming()) || incoming().bookingSource == 'app')
+          )
+        );
       allow update: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -354,6 +606,114 @@ service cloud.firestore {
         );
       allow delete: if isSignedIn() && isValidId(bookingId)
         && (isAdmin() || (existing().userId == request.auth.uid && existing().status == 'booked'));
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Atomic Sequence Counters (Admin-Only)
+    // ────────────────────────────────────────────────────────────────────
+    match /counters/{counterId} {
+      allow get: if isSignedIn() && isValidId(counterId) && isAdmin();
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(counterId) && isValidCounter(incoming())
+        && incoming().id == counterId
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // POS Invoices & A/R Ledger (Admin-Only)
+    // ────────────────────────────────────────────────────────────────────
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && isValidId(invoiceId) && isValidInvoice(incoming())
+        && incoming().id == invoiceId
+        && incoming().createdByAdminId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(invoiceId) && isValidInvoice(incoming())
+        && incoming().id == existing().id
+        && incoming().invoiceNumber == existing().invoiceNumber
+        && incoming().bookingId == existing().bookingId
+        && incoming().createdByAdminId == existing().createdByAdminId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // POS Payments & Refunds (Immutable Double-Entry Ledger, Admin-Only)
+    // ────────────────────────────────────────────────────────────────────
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && isValidId(paymentId) && isValidPaymentRecord(incoming())
+        && incoming().id == paymentId
+        && incoming().receivedByAdminId == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/invoices/$(incoming().invoiceId))
+        && isAdmin();
+      allow update, delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Operational Expenses & P/L (Admin-Only)
+    // ────────────────────────────────────────────────────────────────────
+    match /expenses/{expenseId} {
+      allow get: if isSignedIn() && isValidId(expenseId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && isValidId(expenseId) && isValidExpenseRecord(incoming())
+        && incoming().id == expenseId
+        && incoming().createdByAdminId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(expenseId) && isValidExpenseRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByAdminId == existing().createdByAdminId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidId(expenseId) && isAdmin();
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Cash Drawer Shifts (Admin-Only)
+    // ────────────────────────────────────────────────────────────────────
+    match /shifts/{shiftId} {
+      allow get: if isSignedIn() && isValidId(shiftId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && isValidId(shiftId) && isValidCashShift(incoming())
+        && incoming().id == shiftId
+        && incoming().openedByAdminId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(shiftId) && isValidCashShift(incoming())
+        && incoming().id == existing().id
+        && incoming().openedByAdminId == existing().openedByAdminId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Immutable Audit Logs (Admin Read/Create Only, Never Modified or Deleted)
+    // ────────────────────────────────────────────────────────────────────
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorAdminId == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update, delete: if false;
     }
   }
 }

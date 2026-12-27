@@ -45,11 +45,13 @@ const EN = {
   statusInTransit: 'In Transit',
   statusReadyForPickup: 'Ready for Pickup',
   statusDelivered: 'Delivered',
+  statusCancelled: 'Cancelled',
   shortBooked: 'Booked',
   shortReceived: 'Received',
   shortPickup: 'Pickup',
   shortTransit: 'Transit',
   shortDelivered: 'Delivered',
+  shortCancelled: 'Cancelled',
 
   // Home View
   nextExpressFlight: 'Next Express Flight',
@@ -501,6 +503,9 @@ const EN = {
   markAllReadBtn: 'Mark all read',
   notificationsEmptyTitle: 'No package updates yet',
   notificationsEmptyDesc: 'You will see a notification here whenever your parcel status changes.',
+  adminPosFinance: 'POS & Finance',
+  adminTabShortPos: 'POS',
+  newBookingOnBehalf: '+ New Booking (On Behalf)',
 } as const;
 
 export type TranslationKey = keyof typeof EN;
@@ -549,11 +554,13 @@ const MY: Record<TranslationKey, string> = {
   statusInTransit: 'ပို့ဆောင်နေဆဲ',
   statusReadyForPickup: 'ထုတ်ယူရန် အသင့်',
   statusDelivered: 'ပို့ဆောင်ပြီးစီး',
+  statusCancelled: 'ပယ်ဖျက်ပြီး',
   shortBooked: 'ဘွတ်ကင်',
   shortReceived: 'လက်ခံပြီး',
   shortPickup: 'ထုတ်ယူရန်',
   shortTransit: 'လမ်းခရီး',
   shortDelivered: 'ပို့ပြီး',
+  shortCancelled: 'ပယ်ဖျက်',
 
   // Home View
   nextExpressFlight: 'နောက်လာမည့် အမြန်လေကြောင်း',
@@ -1005,6 +1012,9 @@ const MY: Record<TranslationKey, string> = {
   markAllReadBtn: 'အားလုံး ဖတ်ပြီးမှတ်',
   notificationsEmptyTitle: 'ပါဆယ် အပ်ဒိတ် မရှိသေးပါ',
   notificationsEmptyDesc: 'သင့်ပါဆယ် အခြေအနေ ပြောင်းလဲသည့်အခါ ဤနေရာတွင် အသိပေးပါမည်။',
+  adminPosFinance: 'POS နှင့် ငွေစာရင်း',
+  adminTabShortPos: 'POS',
+  newBookingOnBehalf: '+ ဘွတ်ကင်အသစ် (ကိုယ်စား)',
 };
 
 export function translate(
@@ -1061,6 +1071,7 @@ export function useI18n() {
       in_transit: 'statusInTransit',
       ready_for_pickup: 'statusReadyForPickup',
       delivered: 'statusDelivered',
+      cancelled: 'statusCancelled',
     };
     return t(map[status]);
   };
@@ -1072,6 +1083,7 @@ export function useI18n() {
       in_transit: 'shortTransit',
       ready_for_pickup: 'shortPickup',
       delivered: 'shortDelivered',
+      cancelled: 'shortCancelled',
     };
     return t(map[status]);
   };

@@ -33,6 +33,7 @@ const STATUS_TEXT_COLOR: Record<PackageStatus, string> = {
   in_transit: 'text-[#F26430] dark:text-[#FF8C3B]',
   ready_for_pickup: 'text-teal-700 dark:text-teal-300',
   delivered: 'text-emerald-700 dark:text-emerald-300',
+  cancelled: 'text-rose-700 dark:text-rose-300',
 };
 
 interface PackagesViewProps {
@@ -232,6 +233,11 @@ export function PackagesView({
               </h2>
 
               {/* Connected Flight-Path Nodes — aligned mathematically on all viewports */}
+              {selectedBooking.status === 'cancelled' ? (
+                <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200">
+                  {t('statusCancelled')}
+                </div>
+              ) : (
               <div className="relative mt-4 flex items-start justify-between">
                 <div className="absolute top-3 right-[10%] left-[10%] h-0.5 bg-slate-200 dark:bg-slate-700" aria-hidden="true">
                   <div
@@ -282,6 +288,7 @@ export function PackagesView({
                   );
                 })}
               </div>
+              )}
 
               <ol className="mt-5 space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
                 {[...selectedBooking.timeline].reverse().map((event, idx) => (

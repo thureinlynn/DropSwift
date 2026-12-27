@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
   Edit3,
   Info,
   LayoutDashboard,
@@ -31,6 +32,9 @@ import { ModalPortal } from './ModalPortal';
 import { BookingItemsEditorModal } from './BookingItemsEditorModal';
 import { AdminOverviewPanel } from './AdminOverviewPanel';
 import { AiAssistantDrawer } from './AiAssistantDrawer';
+import { AdminPosFinanceView } from './admin/AdminPosFinanceView';
+import { AdminProxyBookingModal } from './admin/AdminProxyBookingModal';
+import { FirestoreRulesSyncBanner } from './admin/FirestoreRulesSyncBanner';
 import type {
   CurrencyCode,
   Facility,
@@ -72,7 +76,7 @@ import {
 } from '../utils/currency';
 import { Avatar } from './Avatar';
 
-type AdminTab = 'overview' | 'facilities' | 'trips' | 'bookings' | 'admins';
+type AdminTab = 'overview' | 'pos' | 'facilities' | 'trips' | 'bookings' | 'admins';
 const ADMIN_PAGE_SIZE = 20;
 
 interface AdminDashboardProps {
@@ -287,6 +291,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   const [editingBooking, setEditingBooking] = useState<PackageBooking | null>(null);
   const [confirmDeleteBookingId, setConfirmDeleteBookingId] = useState<string | null>(null);
   const [statusUpdateTarget, setStatusUpdateTarget] = useState<PackageBooking | null>(null);
+  const [proxyBookingModal, setProxyBookingModal] = useState<{ preselectedTripId?: string } | null>(null);
 
   // Filters & Pagination
   const [bookingSearch, setBookingSearch] = useState('');
@@ -371,6 +376,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     Icon: React.ComponentType<{ className?: string; strokeWidth?: number; 'aria-hidden'?: boolean | 'true' | 'false' }>;
   }[] = [
     { id: 'overview', label: t('adminOverview'), shortLabel: t('adminTabShortOverview'), Icon: LayoutDashboard },
+    { id: 'pos', label: t('adminPosFinance'), shortLabel: t('adminTabShortPos'), Icon: CreditCard },
     { id: 'facilities', label: t('adminFacilities'), shortLabel: t('adminTabShortFacilities'), Icon: Building2 },
     { id: 'trips', label: t('adminTrips'), shortLabel: t('adminTabShortTrips'), Icon: PlaneTakeoff },
     { id: 'bookings', label: t('adminBookings'), shortLabel: t('adminTabShortBookings'), Icon: PackageCheck },
@@ -602,6 +608,8 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           </div>
         )}
 
+        <FirestoreRulesSyncBanner />
+
         <main className="mx-auto w-full max-w-6xl flex-1 p-4 pb-28 lg:p-6 lg:pb-6">
           {/* OVERVIEW */}
           {activeTab === 'overview' && (
@@ -613,6 +621,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
               metrics={metrics}
               seedingCatalog={seedingCatalog}
               onSeedInitialCatalog={handleSeedInitialCatalog}
+              onOpenProxyBooking={() => setProxyBookingModal({})}
               onOpenNewFacility={openNewFacility}
               onEditFacility={(fac) => setEditingFacility({ ...fac })}
               onOpenNewTrip={openNewTrip}
@@ -627,6 +636,14 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
               onBulkArrive={handleBulkArrive}
               onNavigateTab={(tab) => setActiveTab(tab)}
               onOpenBookingsFilter={handleOpenBookingsFilter}
+            />
+          )}
+
+          {/* POS & FINANCE OPERATIONS */}
+          {activeTab === 'pos' && (
+            <AdminPosFinanceView
+              onOpenProxyBooking={() => setProxyBookingModal({})}
+              onToast={showToast}
             />
           )}
 
@@ -727,14 +744,23 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {t('shipmentTripsNearest', { count: sortedTrips.length })}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => openNewTrip()}
-                  className="pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#F26430] px-3.5 text-xs font-bold text-white hover:bg-[#DC501F]"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  {t('addTrip')}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setProxyBookingModal({})}
+                    className="pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0B3C5D] px-3.5 text-xs font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                  >
+                    {t('newBookingOnBehalf')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewTrip()}
+                    className="pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#F26430] px-3.5 text-xs font-bold text-white hover:bg-[#DC501F]"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    {t('addTrip')}
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-sky-300/15 dark:bg-[#0D2134]">
@@ -962,19 +988,28 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                   placeholder={t('searchBookingsPlaceholder')}
                   className="min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0D2134] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#38BDF8] sm:max-w-xs"
                 />
-                <select
-                  aria-label="Filter bookings by status"
-                  value={bookingStatusFilter}
-                  onChange={(e) => setBookingStatusFilter(e.target.value as 'all' | PackageStatus)}
-                  className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0D2134] dark:text-slate-100 dark:focus:border-[#38BDF8]"
-                >
-                  <option value="all">{t('allStatuses')}</option>
-                  {STATUS_SEQUENCE.map((st) => (
-                    <option key={st} value={st}>
-                      {packageStatusLabel(st)}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter bookings by status"
+                    value={bookingStatusFilter}
+                    onChange={(e) => setBookingStatusFilter(e.target.value as 'all' | PackageStatus)}
+                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-[#0B3C5D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0D2134] dark:text-slate-100 dark:focus:border-[#38BDF8]"
+                  >
+                    <option value="all">{t('allStatuses')}</option>
+                    {STATUS_SEQUENCE.map((st) => (
+                      <option key={st} value={st}>
+                        {packageStatusLabel(st)}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setProxyBookingModal({})}
+                    className="pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0B3C5D] px-3.5 text-xs font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                  >
+                    {t('newBookingOnBehalf')}
+                  </button>
+                </div>
               </div>
 
               {bookingGroupsByTrip.length === 0 ? (
@@ -1568,7 +1603,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       <div className="pb-safe pointer-events-none fixed bottom-0 left-1/2 z-30 flex w-full max-w-md -translate-x-1/2 justify-center px-3 pb-3 lg:hidden">
         <nav
           aria-label="Admin mobile navigation"
-          className="pointer-events-auto grid w-full grid-cols-5 items-center rounded-full border border-[#0B3C5D]/12 bg-white/95 p-1.5 shadow-[0_10px_30px_rgba(11,60,93,0.16)] backdrop-blur-md dark:border-sky-300/15 dark:bg-[#0D2134]/95 dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+          className="pointer-events-auto grid w-full grid-cols-6 items-center rounded-full border border-[#0B3C5D]/12 bg-white/95 p-1.5 shadow-[0_10px_30px_rgba(11,60,93,0.16)] backdrop-blur-md dark:border-sky-300/15 dark:bg-[#0D2134]/95 dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
         >
           {navItems.map(({ id, shortLabel, label, Icon }) => {
             const isActive = activeTab === id;
@@ -1690,6 +1725,19 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           }}
         />
       )}
+      {/* Admin Proxy Booking Modal */}
+      {proxyBookingModal && (
+        <AdminProxyBookingModal
+          preselectedTripId={proxyBookingModal.preselectedTripId}
+          onClose={() => setProxyBookingModal(null)}
+          onCreated={({ booking, invoice }) => {
+            showToast(
+              `Created proxy booking ${booking.trackingCode} (${invoice.invoiceNumber}).`,
+            );
+          }}
+        />
+      )}
+
       {/* Admin Ops DropSwift AI Side Panel (Desktop) / Slide-up Drawer (Mobile) */}
       <AiAssistantDrawer
         variant="admin"
