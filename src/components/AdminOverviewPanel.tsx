@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  DatabaseBackup,
   Edit3,
   Package,
   Plane,
@@ -64,6 +65,7 @@ interface AdminOverviewPanelProps {
   seedingCatalog: boolean;
   onSeedInitialCatalog: () => void;
   onOpenProxyBooking: () => void;
+  onOpenDataBackup?: () => void;
   onOpenNewFacility: () => void;
   onEditFacility: (facility: Facility) => void;
   onOpenNewTrip: (dateKey?: string) => void;
@@ -92,6 +94,7 @@ export function AdminOverviewPanel({
   seedingCatalog,
   onSeedInitialCatalog,
   onOpenProxyBooking,
+  onOpenDataBackup,
   onOpenNewFacility,
   onEditFacility,
   onOpenNewTrip,
@@ -314,6 +317,17 @@ export function AdminOverviewPanel({
           >
             {t('newBookingOnBehalf')}
           </button>
+          {onOpenDataBackup && (
+            <button
+              type="button"
+              onClick={onOpenDataBackup}
+              data-testid="admin-overview-data-backup-btn"
+              className="pressable inline-flex min-h-[40px] max-w-full items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-[#0B3C5D] hover:bg-slate-50 dark:border-sky-300/20 dark:bg-[#0D2134] dark:text-slate-100 dark:hover:bg-[#122C44] sm:whitespace-nowrap"
+            >
+              <DatabaseBackup className="h-4 w-4 shrink-0 text-[#0A7EA4] dark:text-sky-300" aria-hidden="true" />
+              <span>{t('dataBackupBtn')}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenNewFacility}

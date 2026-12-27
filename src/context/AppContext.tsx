@@ -12,10 +12,12 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
+  clearDemoDataFromFirestore,
   commitBulkDispatchDocs,
   createBookingDoc,
   deleteBookingDoc,
   fetchOrCreateUserProfile,
+  importBackupToFirestore,
   saveGlobalFxDoc,
   seedDefaultCatalogDocs,
   setUserRoleDocs,
@@ -42,6 +44,7 @@ import {
   voidPosInvoiceTransaction,
 } from '../data/posFirestoreService';
 import { convertToMmk, DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
+import { getDemoDataBreakdown, type DropSwiftBackupPayload } from '../utils/backupData';
 import {
   auth,
   getFirebaseErrorMessage,
@@ -305,6 +308,24 @@ interface AppContextValue {
   bulkImportExpenses: (
     rows: CsvImportExpenseRow[],
   ) => Promise<{ ok: boolean; importedCount?: number; error?: string }>;
+  importJsonBackup: (
+    payload: DropSwiftBackupPayload,
+  ) => Promise<{
+    ok: boolean;
+    facilitiesCount?: number;
+    tripsCount?: number;
+    bookingsCount?: number;
+    expensesCount?: number;
+    error?: string;
+  }>;
+  clearDemoData: () => Promise<{
+    ok: boolean;
+    deletedBookings?: number;
+    deletedExpenses?: number;
+    deletedTrips?: number;
+    deletedFacilities?: number;
+    error?: string;
+  }>;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -1730,6 +1751,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentUser, isAdmin, settings.customFxToMmk],
   );
 
+  const importJsonBackup = useCallback(
+    async (payload: DropSwiftBackupPayload) => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can import JSON backups.' };
+      }
+      try {
+        const res = await importBackupToFirestore(payload);
+        return { ok: true, ...res };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'JSON backup import failed.') };
+      }
+    },
+    [currentUser, isAdmin],
+  );
+
+  const clearDemoData = useCallback(async () => {
+    if (!currentUser || !isAdmin) {
+      return { ok: false, error: 'Only administrators can clear demo data.' };
+    }
+    const breakdown = getDemoDataBreakdown({
+      facilities,
+      trips: effectiveTrips,
+      bookings,
+      expenses,
+    });
+    if (breakdown.totalClearableCount === 0) {
+      return {
+        ok: true,
+        deletedBookings: 0,
+        deletedExpenses: 0,
+        deletedTrips: 0,
+        deletedFacilities: 0,
+      };
+    }
+    try {
+      const res = await clearDemoDataFromFirestore(breakdown);
+      return { ok: true, ...res };
+    } catch (err) {
+      return { ok: false, error: getFirebaseErrorMessage(err, 'Could not clear demo data.') };
+    }
+  }, [bookings, currentUser, effectiveTrips, expenses, facilities, isAdmin]);
+
   const value = useMemo<AppContextValue>(
     () => ({
       isReady,
@@ -1782,6 +1845,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteExpense,
       bulkImportBookings,
       bulkImportExpenses,
+      importJsonBackup,
+      clearDemoData,
     }),
     [
       isReady,
@@ -1834,6 +1899,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteExpense,
       bulkImportBookings,
       bulkImportExpenses,
+      importJsonBackup,
+      clearDemoData,
     ],
   );
 

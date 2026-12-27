@@ -1,7 +1,9 @@
-import { Check, Coins, Cookie, Download, Globe, HelpCircle, Moon, Sun } from 'lucide-react';
+import { useState } from 'react';
+import { Check, Coins, Cookie, Download, Globe, HelpCircle, Moon, RefreshCw, Sun } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
 import type { AppLanguage, AppTheme } from '../types/domain';
+import { APP_VERSION, checkAppUpdates, clearAppCaches } from '../utils/appVersion';
 
 interface SettingsViewProps {
   onTriggerInstall: () => void;
@@ -20,12 +22,74 @@ export function SettingsView({
   const { t, language } = useI18n();
   const theme: AppTheme = state.settings.theme || 'light';
 
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [clearingCaches, setClearingCaches] = useState(false);
+  const [versionNotice, setVersionNotice] = useState<{
+    tone: 'ok' | 'update' | 'error';
+    text: string;
+  } | null>(null);
+
   const setLanguage = (nextLang: AppLanguage) => {
     updateSettings({ language: nextLang });
   };
 
   const setTheme = (nextTheme: AppTheme) => {
     updateSettings({ theme: nextTheme });
+  };
+
+  const handleCheckUpdates = async () => {
+    if (checkingUpdates || clearingCaches) return;
+    setCheckingUpdates(true);
+    setVersionNotice(null);
+    try {
+      const result = await checkAppUpdates(APP_VERSION);
+      if (result.status === 'update-available') {
+        const displayVersion = result.remoteVersion || APP_VERSION;
+        setVersionNotice({
+          tone: 'update',
+          text: t('appUpdateAvailableMsg', { version: displayVersion }),
+        });
+      } else if (result.status === 'up-to-date') {
+        setVersionNotice({
+          tone: 'ok',
+          text: t('appUpToDateMsg', { version: result.remoteVersion || result.currentVersion }),
+        });
+      } else {
+        setVersionNotice({
+          tone: 'error',
+          text: t('appVersionCheckError'),
+        });
+      }
+    } catch {
+      setVersionNotice({
+        tone: 'error',
+        text: t('appVersionCheckError'),
+      });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleRefreshAndClearCache = async () => {
+    if (clearingCaches) return;
+    setClearingCaches(true);
+    setVersionNotice(null);
+    try {
+      const res = await clearAppCaches();
+      const totalCleared = res.deletedCacheCount + res.unregisteredSwCount;
+      setVersionNotice({
+        tone: 'ok',
+        text:
+          totalCleared > 0
+            ? t('cacheClearedMsg', { count: totalCleared })
+            : t('cacheClearedFallbackMsg'),
+      });
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 450);
+    } catch {
+      window.location.reload();
+    }
   };
 
   return (
@@ -238,6 +302,75 @@ export function SettingsView({
             </div>
           </section>
         )}
+
+        {/* App Version & Clear Caches */}
+        <section
+          aria-labelledby="app-version-heading"
+          className="rounded-[24px] border border-[#0B3C5D]/10 bg-white p-5 shadow-[0_6px_20px_rgba(11,60,93,0.05)] dark:border-sky-300/12 dark:bg-[#0D2134]"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FEF3C7] text-[#0B3C5D] dark:bg-amber-400/20 dark:text-amber-300">
+              <RefreshCw
+                className={`h-5 w-5 ${checkingUpdates || clearingCaches ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                <h2
+                  id="app-version-heading"
+                  className="font-display text-base font-bold text-[#0B3C5D] dark:text-slate-100"
+                >
+                  {t('appVersionTitle')}
+                </h2>
+                <span
+                  data-testid="settings-app-version"
+                  className="font-mono text-sm font-semibold tabular-nums text-slate-500 dark:text-slate-400"
+                >
+                  {APP_VERSION}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {t('appVersionDesc')}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={checkingUpdates || clearingCaches}
+              onClick={handleCheckUpdates}
+              className="pressable inline-flex min-h-[42px] items-center justify-center whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0B3C5D] hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-[#091A2A] dark:text-slate-100 dark:hover:bg-[#122C44]"
+            >
+              {checkingUpdates ? t('checkingUpdatesBtn') : t('checkUpdatesBtn')}
+            </button>
+            <button
+              type="button"
+              disabled={clearingCaches}
+              onClick={handleRefreshAndClearCache}
+              className="pressable inline-flex min-h-[42px] items-center justify-center whitespace-nowrap rounded-xl bg-[#F4F7FA] px-4 text-sm font-semibold text-[#0B3C5D] hover:bg-[#E9F5FA] disabled:opacity-60 dark:bg-[#112A42] dark:text-sky-200 dark:hover:bg-[#173654]"
+            >
+              {clearingCaches ? t('clearingCacheBtn') : t('refreshCacheBtn')}
+            </button>
+          </div>
+
+          {versionNotice && (
+            <p
+              role="status"
+              data-testid="settings-version-notice"
+              className={`mt-3 rounded-xl px-3.5 py-2 text-xs font-medium ${
+                versionNotice.tone === 'update'
+                  ? 'bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200'
+                  : versionNotice.tone === 'error'
+                    ? 'bg-slate-100 text-slate-700 dark:bg-slate-800/70 dark:text-slate-300'
+                    : 'bg-[#E9F5FA] text-[#0B3C5D] dark:bg-sky-950/60 dark:text-sky-200'
+              }`}
+            >
+              {versionNotice.text}
+            </p>
+          )}
+        </section>
       </div>
     </div>
   );

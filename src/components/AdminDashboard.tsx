@@ -37,6 +37,7 @@ import { AdminOverviewPanel } from './AdminOverviewPanel';
 import { AiAssistantDrawer } from './AiAssistantDrawer';
 import { AdminPosFinanceView } from './admin/AdminPosFinanceView';
 import { AdminProxyBookingModal } from './admin/AdminProxyBookingModal';
+import { AdminDataBackupModal } from './admin/AdminDataBackupModal';
 import { AdminNotificationBell } from './admin/AdminNotificationBell';
 import { FirestoreRulesSyncBanner } from './admin/FirestoreRulesSyncBanner';
 import type {
@@ -298,6 +299,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   const [confirmDeleteBookingId, setConfirmDeleteBookingId] = useState<string | null>(null);
   const [statusUpdateTarget, setStatusUpdateTarget] = useState<PackageBooking | null>(null);
   const [proxyBookingModal, setProxyBookingModal] = useState<{ preselectedTripId?: string } | null>(null);
+  const [dataBackupOpen, setDataBackupOpen] = useState(false);
 
   // Filters & Pagination
   const [bookingSearch, setBookingSearch] = useState('');
@@ -817,6 +819,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
               seedingCatalog={seedingCatalog}
               onSeedInitialCatalog={handleSeedInitialCatalog}
               onOpenProxyBooking={() => setProxyBookingModal({})}
+              onOpenDataBackup={() => setDataBackupOpen(true)}
               onOpenNewFacility={openNewFacility}
               onEditFacility={(fac) => setEditingFacility({ ...fac })}
               onOpenNewTrip={openNewTrip}
@@ -1936,6 +1939,14 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
               `Created proxy booking ${booking.trackingCode} (${invoice.invoiceNumber}).`,
             );
           }}
+        />
+      )}
+
+      {/* Admin Data Backup & Demo Clear Modal */}
+      {dataBackupOpen && (
+        <AdminDataBackupModal
+          onClose={() => setDataBackupOpen(false)}
+          onToast={showToast}
         />
       )}
 

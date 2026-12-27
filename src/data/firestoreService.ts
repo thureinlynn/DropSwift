@@ -24,10 +24,17 @@ import {
 } from '../lib/firebase';
 import { createSeedState } from './seed';
 import type {
+  BookingSource,
   CurrencyCode,
+  ExpenseCategory,
+  ExpenseRecord,
   Facility,
+  InvoiceStatus,
   PackageBooking,
   PackageItem,
+  PackageStatus,
+  PosIntakeStage,
+  RegionCode,
   ShipmentTrip,
   UserAccount,
   UserGender,
@@ -37,7 +44,8 @@ import {
   generateRandomAvatarSeed,
   getDeterministicAvatarIndex,
 } from '../utils/cargoLogic';
-import { DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
+import { convertToMmk, DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
+import type { DemoDataBreakdown, DropSwiftBackupPayload } from '../utils/backupData';
 
 const createdAtCache = new Map<string, Timestamp>();
 
@@ -842,4 +850,429 @@ export async function seedDefaultCatalogDocs(): Promise<{
   }
 
   return { facilitiesCount: seed.facilities.length, tripsCount: initialTrips.length };
+}
+
+const VALID_REGION_SET = new Set<RegionCode>(['US', 'EU', 'JP', 'KR', 'SG', 'CN', 'TH', 'MM']);
+const VALID_TRIP_STATUS_SET = new Set<ShipmentTrip['status']>(['scheduled', 'boarding', 'departed', 'arrived']);
+const VALID_PACKAGE_STATUS_SET = new Set<PackageStatus>([
+  'booked',
+  'received',
+  'in_transit',
+  'ready_for_pickup',
+  'delivered',
+  'cancelled',
+]);
+const VALID_BOOKING_SOURCE_SET = new Set<BookingSource>(['app', 'walk_in', 'phone', 'social_media']);
+const VALID_INVOICE_STATUS_SET = new Set<InvoiceStatus>(['unpaid', 'partial', 'paid', 'refunded', 'void']);
+const VALID_POS_STAGE_SET = new Set<PosIntakeStage>([
+  'booked',
+  'received_warehouse',
+  'weighed_invoiced',
+  'paid',
+  'in_transit',
+  'arrived',
+  'ready_for_pickup',
+  'delivered',
+  'cancelled',
+]);
+const VALID_EXPENSE_CATEGORY_SET = new Set<ExpenseCategory>([
+  'air_sea_linehaul',
+  'customs',
+  'packaging',
+  'fuel',
+  'staff',
+  'rent',
+  'misc',
+]);
+const VALID_CURRENCY_SET = new Set<CurrencyCode>(['USD', 'EUR', 'JPY', 'KRW', 'SGD', 'CNY', 'THB', 'MMK']);
+const FX_KEYS_IMPORT: Exclude<CurrencyCode, 'MMK'>[] = ['USD', 'EUR', 'JPY', 'KRW', 'SGD', 'CNY', 'THB'];
+
+async function commitBatchedOps(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>,
+  resourceLabel: string,
+): Promise<void> {
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const apply of chunk) apply(batch);
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, resourceLabel);
+    }
+  }
+}
+
+export async function importBackupToFirestore(payload: DropSwiftBackupPayload): Promise<{
+  facilitiesCount: number;
+  tripsCount: number;
+  bookingsCount: number;
+  expensesCount: number;
+  fxUpdated: boolean;
+}> {
+  const actorUid = sanitizeId(auth.currentUser?.uid || '');
+  if (!actorUid) {
+    throw new Error('Admin authentication required.');
+  }
+  const actorName = (auth.currentUser?.displayName || auth.currentUser?.email || 'Admin Staff')
+    .trim()
+    .slice(0, 120);
+
+  // 1. Settings/global + Facilities (root documents required before trips/bookings)
+  const fxRates: Record<Exclude<CurrencyCode, 'MMK'>, number> = { ...DEFAULT_FX_TO_MMK };
+  let fxUpdated = false;
+  if (payload.data.settings?.customFxToMmk) {
+    for (const key of FX_KEYS_IMPORT) {
+      const val = Number(payload.data.settings.customFxToMmk[key]);
+      if (Number.isFinite(val) && val > 0) {
+        fxRates[key] = val;
+        fxUpdated = true;
+      }
+    }
+  }
+
+  const rootOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  if (fxUpdated) {
+    rootOps.push((batch) =>
+      batch.set(doc(db, 'settings', 'global'), {
+        customFxToMmk: fxRates,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  }
+
+  const importedFacilityIds = new Set<string>();
+  let facilitiesCount = 0;
+  for (const fac of payload.data.facilities) {
+    const id = sanitizeId(fac.id);
+    if (!id) continue;
+    const region: RegionCode = VALID_REGION_SET.has(fac.region) ? fac.region : 'TH';
+    const regionCurrency = getCurrencyForRegion(region);
+    const safeFx =
+      regionCurrency === 'MMK'
+        ? 1
+        : Number(fac.mmkFxRate) > 0 && Number(fac.mmkFxRate) <= 1000000
+          ? Number(fac.mmkFxRate)
+          : fxRates[regionCurrency] || DEFAULT_FX_TO_MMK[regionCurrency];
+    const ref = doc(db, 'facilities', id);
+    const snap = await getDoc(ref);
+    const createdAt =
+      snap.exists() && snap.data().createdAt instanceof Timestamp
+        ? (snap.data().createdAt as Timestamp)
+        : serverTimestamp();
+    const docPayload = stripUndefined({
+      id,
+      code: (fac.code || id).trim().slice(0, 20) || id.slice(0, 20),
+      region,
+      name: (fac.name || 'Facility').trim().slice(0, 120),
+      city: (fac.city || 'Origin').trim().slice(0, 80),
+      country: (fac.country || 'Origin').trim().slice(0, 80),
+      currency: regionCurrency,
+      mmkFxRate: safeFx,
+      facilityAddress:
+        (fac.facilityAddress || '').trim().length >= 4
+          ? fac.facilityAddress.trim().slice(0, 400)
+          : `${(fac.city || 'Hub').trim()} Warehouse Address`,
+      pickupAddress: (fac.pickupAddress || '').trim().slice(0, 400),
+      phone: (fac.phone || '').trim().slice(0, 60),
+      viber: (fac.viber || '').trim().slice(0, 60),
+      whatsapp: (fac.whatsapp || '').trim().slice(0, 60),
+      operatingHours: (fac.operatingHours || '').trim().slice(0, 120),
+      addressFormatTips: (fac.addressFormatTips || '').trim().slice(0, 1200),
+      createdAt,
+      updatedAt: serverTimestamp(),
+    });
+    importedFacilityIds.add(id);
+    facilitiesCount += 1;
+    rootOps.push((batch) => batch.set(ref, docPayload));
+  }
+  await commitBatchedOps(rootOps, 'facilities');
+
+  // 2. Shipment Trips (rules require facility doc to exist)
+  const tripOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const importedTripIds = new Set<string>();
+  const facilityExistsCache = new Map<string, boolean>();
+  const ensureFacilityExists = async (facilityId: string): Promise<boolean> => {
+    if (importedFacilityIds.has(facilityId)) return true;
+    const cached = facilityExistsCache.get(facilityId);
+    if (cached !== undefined) return cached;
+    const snap = await getDoc(doc(db, 'facilities', facilityId));
+    facilityExistsCache.set(facilityId, snap.exists());
+    return snap.exists();
+  };
+
+  let tripsCount = 0;
+  for (const trip of payload.data.trips) {
+    const id = sanitizeId(trip.id);
+    const facilityId = sanitizeId(trip.facilityId);
+    if (!id || !facilityId) continue;
+    if (!(await ensureFacilityExists(facilityId))) continue;
+
+    const ref = doc(db, 'trips', id);
+    const snap = await getDoc(ref);
+    const createdAt =
+      snap.exists() && snap.data().createdAt instanceof Timestamp
+        ? (snap.data().createdAt as Timestamp)
+        : serverTimestamp();
+    const cleanedTripCode = (trip.tripCode || id)
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 32);
+    if (cleanedTripCode.length < 4) continue;
+
+    const docPayload = stripUndefined({
+      id,
+      tripCode: cleanedTripCode,
+      facilityId,
+      originCity: (trip.originCity || 'Origin').trim().slice(0, 80),
+      destinationCity: (trip.destinationCity || 'Yangon').trim().slice(0, 80),
+      departureDate: (trip.departureDate || '').slice(0, 40),
+      cutoffDate: ((trip.cutoffDate && trip.cutoffDate.length >= 10 ? trip.cutoffDate : trip.departureDate) || '').slice(0, 40),
+      estimatedDurationDays: (trip.estimatedDurationDays || '3-5 days').trim().slice(0, 40),
+      status: VALID_TRIP_STATUS_SET.has(trip.status) ? trip.status : 'scheduled',
+      departedAt: trip.departedAt ? String(trip.departedAt).slice(0, 40) : undefined,
+      rateCard: Array.isArray(trip.rateCard)
+        ? trip.rateCard.slice(0, 30).map((item) =>
+            stripUndefined(item as unknown as Record<string, unknown>),
+          )
+        : [],
+      createdAt,
+      updatedAt: serverTimestamp(),
+    });
+    importedTripIds.add(id);
+    tripsCount += 1;
+    tripOps.push((batch) => batch.set(ref, docPayload));
+  }
+  await commitBatchedOps(tripOps, 'trips');
+
+  // 3. Bookings (rules require trip + facility docs to exist; preserve userId & createdAt on existing docs)
+  const bookingOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const tripExistsCache = new Map<string, boolean>();
+  const ensureTripExists = async (tripId: string): Promise<boolean> => {
+    if (importedTripIds.has(tripId)) return true;
+    const cached = tripExistsCache.get(tripId);
+    if (cached !== undefined) return cached;
+    const snap = await getDoc(doc(db, 'trips', tripId));
+    tripExistsCache.set(tripId, snap.exists());
+    return snap.exists();
+  };
+
+  let bookingsCount = 0;
+  for (const b of payload.data.bookings) {
+    const id = sanitizeId(b.id);
+    const tripId = sanitizeId(b.tripId);
+    const facilityId = sanitizeId(b.facilityId);
+    if (!id || !tripId || !facilityId) continue;
+    if (!(await ensureFacilityExists(facilityId)) || !(await ensureTripExists(tripId))) continue;
+
+    const cleanedTracking = (b.trackingCode || id)
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 40);
+    if (cleanedTracking.length < 4) continue;
+    if (!Array.isArray(b.items) || b.items.length === 0) continue;
+
+    const ref = doc(db, 'bookings', id);
+    const snap = await getDoc(ref);
+    const exists = snap.exists();
+    const existingData = exists ? snap.data() : null;
+
+    const createdAt =
+      exists && existingData?.createdAt instanceof Timestamp
+        ? (existingData.createdAt as Timestamp)
+        : serverTimestamp();
+    const preservedUserId =
+      exists && typeof existingData?.userId === 'string' && sanitizeId(existingData.userId)
+        ? sanitizeId(existingData.userId)
+        : sanitizeId(b.userId) || actorUid;
+
+    const currency: CurrencyCode = VALID_CURRENCY_SET.has(b.currency) ? b.currency : 'USD';
+    const fxSnapshot = Number(b.mmkFxRateSnapshot) > 0 ? Number(b.mmkFxRateSnapshot) : 1;
+    const phoneTrimmed = (b.recipientPhone || '').trim().slice(0, 40);
+    const safePhone = phoneTrimmed.length >= 3 ? phoneTrimmed : 'N/A';
+    const safeStatus: PackageStatus = VALID_PACKAGE_STATUS_SET.has(b.status) ? b.status : 'booked';
+    const safeTimeline =
+      Array.isArray(b.timeline) && b.timeline.length > 0
+        ? b.timeline.slice(0, 50).map((ev) => stripUndefined(ev as unknown as Record<string, unknown>))
+        : [
+            {
+              status: safeStatus,
+              timestamp: b.createdAt || new Date().toISOString(),
+              location: 'Origin Hub',
+              note: 'Restored from backup',
+            },
+          ];
+
+    const docPayload = stripUndefined({
+      id,
+      trackingCode: cleanedTracking,
+      tripId,
+      facilityId,
+      userId: preservedUserId,
+      recipientName: (b.recipientName || 'Customer').trim().slice(0, 120) || 'Customer',
+      recipientPhone: safePhone,
+      deliveryNotes: b.deliveryNotes?.trim() ? b.deliveryNotes.trim().slice(0, 600) : undefined,
+      currency,
+      mmkFxRateSnapshot: fxSnapshot,
+      items: b.items.slice(0, 50).map((it) => stripUndefined(it as unknown as Record<string, unknown>)),
+      subtotal: Math.max(0, Number(b.subtotal) || 0),
+      handlingFee: Math.max(0, Number(b.handlingFee) || 0),
+      totalAmount: Math.max(0, Number(b.totalAmount) || 0),
+      totalMmkSnapshot: Math.max(0, Number(b.totalMmkSnapshot) || 0),
+      pricingConfirmed: Boolean(b.pricingConfirmed),
+      confirmedWeightKg:
+        typeof b.confirmedWeightKg === 'number' && b.confirmedWeightKg >= 0
+          ? b.confirmedWeightKg
+          : undefined,
+      confirmedAt: b.confirmedAt ? String(b.confirmedAt).slice(0, 40) : undefined,
+      confirmedBy: b.confirmedBy ? String(b.confirmedBy).slice(0, 120) : undefined,
+      status: safeStatus,
+      timeline: safeTimeline,
+      bookingSource:
+        b.bookingSource && VALID_BOOKING_SOURCE_SET.has(b.bookingSource) ? b.bookingSource : undefined,
+      createdByAdminId: exists
+        ? typeof existingData?.createdByAdminId === 'string' && existingData.createdByAdminId
+          ? existingData.createdByAdminId
+          : b.createdByAdminId
+            ? sanitizeId(b.createdByAdminId)
+            : undefined
+        : actorUid,
+      isWalkInCustomer: typeof b.isWalkInCustomer === 'boolean' ? b.isWalkInCustomer : undefined,
+      customerEmail: b.customerEmail?.trim() ? b.customerEmail.trim().slice(0, 160) : undefined,
+      customerAddress: b.customerAddress?.trim() ? b.customerAddress.trim().slice(0, 400) : undefined,
+      declaredValue:
+        typeof b.declaredValue === 'number' && b.declaredValue >= 0 ? b.declaredValue : undefined,
+      dimensionsCm:
+        b.dimensionsCm && typeof b.dimensionsCm === 'object'
+          ? stripUndefined(b.dimensionsCm as unknown as Record<string, unknown>)
+          : undefined,
+      volumetricWeightKg:
+        typeof b.volumetricWeightKg === 'number' && b.volumetricWeightKg >= 0
+          ? b.volumetricWeightKg
+          : undefined,
+      addOns: Array.isArray(b.addOns)
+        ? b.addOns.slice(0, 20).map((a) => stripUndefined(a as unknown as Record<string, unknown>))
+        : undefined,
+      adminNotes: b.adminNotes?.trim() ? b.adminNotes.trim().slice(0, 800) : undefined,
+      invoiceId: b.invoiceId ? sanitizeId(b.invoiceId) : undefined,
+      paymentStatus:
+        b.paymentStatus && VALID_INVOICE_STATUS_SET.has(b.paymentStatus) ? b.paymentStatus : undefined,
+      intakeStage:
+        b.intakeStage && VALID_POS_STAGE_SET.has(b.intakeStage) ? b.intakeStage : undefined,
+      createdAt,
+      updatedAt: serverTimestamp(),
+    });
+
+    bookingsCount += 1;
+    bookingOps.push((batch) => batch.set(ref, docPayload));
+  }
+  await commitBatchedOps(bookingOps, 'bookings');
+
+  // 4. Operational Expenses (preserve createdAt + createdByAdminId on existing docs)
+  const expenseOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  let expensesCount = 0;
+  for (const exp of payload.data.expenses) {
+    const id = sanitizeId(exp.id);
+    if (!id) continue;
+    const amount = Number(exp.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+
+    const currency: CurrencyCode = VALID_CURRENCY_SET.has(exp.currency) ? exp.currency : 'USD';
+    const fx =
+      currency === 'MMK'
+        ? 1
+        : Number(exp.mmkFxRateSnapshot) > 0
+          ? Number(exp.mmkFxRateSnapshot)
+          : fxRates[currency] || DEFAULT_FX_TO_MMK[currency];
+
+    const ref = doc(db, 'expenses', id);
+    const snap = await getDoc(ref);
+    const exists = snap.exists();
+    const existingData = exists ? snap.data() : null;
+    const createdAt =
+      exists && existingData?.createdAt instanceof Timestamp
+        ? (existingData.createdAt as Timestamp)
+        : serverTimestamp();
+    const createdByAdminId =
+      exists && typeof existingData?.createdByAdminId === 'string' && existingData.createdByAdminId
+        ? existingData.createdByAdminId
+        : actorUid;
+
+    const docPayload = stripUndefined({
+      id,
+      category: VALID_EXPENSE_CATEGORY_SET.has(exp.category) ? exp.category : 'misc',
+      description: (exp.description || 'Expense').trim().slice(0, 300),
+      amount,
+      currency,
+      mmkFxRateSnapshot: fx,
+      amountMmkSnapshot:
+        Number(exp.amountMmkSnapshot) >= 0 ? Number(exp.amountMmkSnapshot) : convertToMmk(amount, currency, fx),
+      tripId: exp.tripId ? sanitizeId(exp.tripId) : undefined,
+      tripCode: exp.tripCode ? String(exp.tripCode).slice(0, 40) : undefined,
+      shiftId: exp.shiftId ? sanitizeId(exp.shiftId) : undefined,
+      vendor: exp.vendor ? String(exp.vendor).trim().slice(0, 120) : undefined,
+      referenceNumber: exp.referenceNumber ? String(exp.referenceNumber).trim().slice(0, 120) : undefined,
+      incurredAt:
+        typeof exp.incurredAt === 'string' && exp.incurredAt.length >= 8
+          ? exp.incurredAt.slice(0, 40)
+          : new Date().toISOString().slice(0, 10),
+      createdByAdminId,
+      createdByAdminName: (exp.createdByAdminName || actorName).trim().slice(0, 120) || actorName,
+      createdAt,
+      updatedAt: serverTimestamp(),
+    });
+
+    expensesCount += 1;
+    expenseOps.push((batch) => batch.set(ref, docPayload));
+  }
+  await commitBatchedOps(expenseOps, 'expenses');
+
+  return {
+    facilitiesCount,
+    tripsCount,
+    bookingsCount,
+    expensesCount,
+    fxUpdated,
+  };
+}
+
+export async function clearDemoDataFromFirestore(targets: DemoDataBreakdown): Promise<{
+  deletedBookings: number;
+  deletedExpenses: number;
+  deletedTrips: number;
+  deletedFacilities: number;
+}> {
+  const deleteIdsFromCollection = async (colName: string, ids: string[]): Promise<number> => {
+    const cleanIds = ids.map((id) => sanitizeId(id)).filter(Boolean);
+    if (cleanIds.length === 0) return 0;
+    const ops = cleanIds.map((id) => (batch: ReturnType<typeof writeBatch>) => {
+      batch.delete(doc(db, colName, id));
+    });
+    await commitBatchedOps(ops, colName);
+    return cleanIds.length;
+  };
+
+  // Strict dependency delete order: bookings -> expenses -> trips -> facilities
+  const deletedBookings = await deleteIdsFromCollection('bookings', targets.demoBookingIds);
+  const deletedExpenses = await deleteIdsFromCollection('expenses', targets.demoExpenseIds);
+  const deletedTrips = await deleteIdsFromCollection('trips', targets.demoTripIds);
+  const deletedFacilities = await deleteIdsFromCollection('facilities', targets.demoFacilityIds);
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem('dropswift_cargo_state_v1');
+    } catch {
+      // ignore localStorage restrictions
+    }
+  }
+
+  return {
+    deletedBookings,
+    deletedExpenses,
+    deletedTrips,
+    deletedFacilities,
+  };
 }

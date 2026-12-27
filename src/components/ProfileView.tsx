@@ -494,14 +494,15 @@ export function ProfileView({
       {receiptBooking && (
         <ModalPortal>
           <div
-            className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-[#072942]/55 backdrop-blur-[2px] dark:bg-black/70 sm:items-center sm:p-4"
+            className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[#072942]/55 p-4 backdrop-blur-[2px] dark:bg-black/70"
             role="dialog"
             aria-modal="true"
             aria-labelledby="receipt-title"
             onClick={() => setReceiptBooking(null)}
           >
             <div
-              className="animate-sheet-up pb-safe max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-5 dark:border-sky-300/15 dark:bg-[#0D2134] sm:rounded-3xl"
+              data-testid="profile-receipt-modal-card"
+              className="animate-card-in max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-sky-300/15 dark:bg-[#0D2134]"
               onClick={(e) => e.stopPropagation()}
             >
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
