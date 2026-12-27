@@ -10,13 +10,18 @@ import {
   ChevronUp,
   Copy,
   Edit3,
+  Package,
+  Plane,
+  PlaneTakeoff,
   Plus,
+  Scale,
   Send,
 } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import { CopyButton } from './CopyButton';
 import { CountryFlag } from './CountryFlag';
-import type { Facility, PackageBooking, PackageStatus, ShipmentTrip } from '../types/domain';
+import { AdminExchangeRatesPanel } from './admin/AdminExchangeRatesPanel';
+import type { CurrencyCode, Facility, PackageBooking, PackageStatus, ShipmentTrip } from '../types/domain';
 import {
   buildCalendarMonthGrid,
   formatShortDate,
@@ -68,6 +73,14 @@ interface AdminOverviewPanelProps {
   onBulkArrive: (trip: ShipmentTrip) => void;
   onNavigateTab: (tab: 'pos' | 'facilities' | 'trips' | 'bookings') => void;
   onOpenBookingsFilter: (opts: { status?: 'all' | PackageStatus; search?: string }) => void;
+  fxRates: Record<Exclude<CurrencyCode, 'MMK'>, number>;
+  onSaveFxRate: (currency: Exclude<CurrencyCode, 'MMK'>, rate: number) => Promise<void>;
+  onSaveAllFxRates: (
+    rates: Record<Exclude<CurrencyCode, 'MMK'>, number>,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  fxHighlighted?: boolean;
+  onRatesConfirmed?: () => void;
+  onToast?: (msg: string) => void;
 }
 
 export function AdminOverviewPanel({
@@ -88,6 +101,12 @@ export function AdminOverviewPanel({
   onBulkArrive,
   onNavigateTab,
   onOpenBookingsFilter,
+  fxRates,
+  onSaveFxRate,
+  onSaveAllFxRates,
+  fxHighlighted = false,
+  onRatesConfirmed,
+  onToast,
 }: AdminOverviewPanelProps) {
   const { t, language, regionLabel, tripStatusLabel } = useI18n();
 
@@ -287,29 +306,29 @@ export function AdminOverviewPanel({
             {t('adminActionCenterSub')}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
           <button
             type="button"
             onClick={onOpenProxyBooking}
-            className="pressable inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0B3C5D] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+            className="pressable inline-flex min-h-[40px] max-w-full items-center gap-1.5 rounded-xl bg-[#0B3C5D] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788] sm:whitespace-nowrap"
           >
             {t('newBookingOnBehalf')}
           </button>
           <button
             type="button"
             onClick={onOpenNewFacility}
-            className="pressable inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-[#0B3C5D] hover:bg-slate-50 dark:border-sky-300/20 dark:bg-[#0D2134] dark:text-slate-100 dark:hover:bg-[#122C44]"
+            className="pressable inline-flex min-h-[40px] max-w-full items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-[#0B3C5D] hover:bg-slate-50 dark:border-sky-300/20 dark:bg-[#0D2134] dark:text-slate-100 dark:hover:bg-[#122C44] sm:whitespace-nowrap"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t('addFacility')}
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t('addFacility')}</span>
           </button>
           <button
             type="button"
             onClick={() => onOpenNewTrip()}
-            className="pressable inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#F26430] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#DC501F]"
+            className="pressable inline-flex min-h-[40px] max-w-full items-center gap-1.5 rounded-xl bg-[#F26430] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-[#DC501F] sm:whitespace-nowrap"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t('addTrip')}
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t('addTrip')}</span>
           </button>
         </div>
       </div>
@@ -345,6 +364,8 @@ export function AdminOverviewPanel({
             value: metrics.activeTrips,
             accent: 'border-t-[#0B3C5D] dark:border-t-[#38BDF8]',
             num: 'text-[#0B3C5D] dark:text-[#7DD3FC]',
+            iconBg: 'bg-[#0B3C5D]/8 dark:bg-sky-400/12',
+            Icon: PlaneTakeoff,
             onClick: () => onNavigateTab('trips'),
           },
           {
@@ -352,6 +373,8 @@ export function AdminOverviewPanel({
             value: metrics.bookedCount,
             accent: 'border-t-[#0A7EA4]',
             num: 'text-[#0A7EA4] dark:text-[#38BDF8]',
+            iconBg: 'bg-[#0A7EA4]/10 dark:bg-sky-400/12',
+            Icon: Package,
             onClick: () => onOpenBookingsFilter({ status: 'booked', search: '' }),
           },
           {
@@ -359,6 +382,8 @@ export function AdminOverviewPanel({
             value: metrics.receivedCount,
             accent: 'border-t-[#F26430]',
             num: 'text-[#F26430] dark:text-[#FF8C3B]',
+            iconBg: 'bg-[#F26430]/10 dark:bg-orange-400/15',
+            Icon: Scale,
             onClick: () => onOpenBookingsFilter({ status: 'received', search: '' }),
           },
           {
@@ -366,6 +391,8 @@ export function AdminOverviewPanel({
             value: metrics.inTransitCount,
             accent: 'border-t-emerald-600',
             num: 'text-emerald-700 dark:text-emerald-400',
+            iconBg: 'bg-emerald-500/10 dark:bg-emerald-400/15',
+            Icon: Plane,
             onClick: () => onOpenBookingsFilter({ status: 'in_transit', search: '' }),
           },
         ].map((stat) => (
@@ -375,8 +402,16 @@ export function AdminOverviewPanel({
             onClick={stat.onClick}
             className={`pressable rounded-2xl border border-[#0B3C5D]/10 border-t-4 ${stat.accent} bg-white p-4 text-left transition-colors hover:border-[#0A7EA4]/35 hover:bg-[#FAFDFE] dark:border-sky-300/15 dark:bg-[#0D2134] dark:hover:bg-[#122C44]`}
           >
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{stat.label}</p>
-            <p className={`mt-1.5 font-mono text-3xl font-bold tabular-nums ${stat.num}`}>
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{stat.label}</p>
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${stat.iconBg}`}
+                aria-hidden="true"
+              >
+                <stat.Icon className={`h-4 w-4 ${stat.num}`} aria-hidden="true" />
+              </span>
+            </div>
+            <p className={`mt-2 font-mono text-3xl font-bold tabular-nums ${stat.num}`}>
               {stat.value}
             </p>
           </button>
@@ -1036,7 +1071,7 @@ export function AdminOverviewPanel({
                       key={trip.id}
                       className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-5"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <CountryFlag region={fac?.region} className="h-3.5 w-5 shrink-0" />
                           <span className="font-display text-sm font-bold text-[#0B3C5D] dark:text-slate-100">
@@ -1068,52 +1103,52 @@ export function AdminOverviewPanel({
                         </p>
                       </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto">
                         <button
                           type="button"
                           onClick={() => onEditTrip(trip)}
-                          className="pressable inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-[#0B3C5D] hover:bg-slate-50 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:hover:bg-white/10"
+                          className="pressable inline-flex min-h-[32px] max-w-full items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-[#0B3C5D] hover:bg-slate-50 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:hover:bg-white/10 sm:whitespace-nowrap"
                         >
-                          <Edit3 className="h-3 w-3" aria-hidden="true" />
-                          {t('adminEditRatesBtn')}
+                          <Edit3 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{t('adminEditRatesBtn')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => onDuplicateTrip(trip)}
                           title="Clone trip & rate card +7 days"
-                          className="pressable inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-300 dark:hover:bg-white/10"
+                          className="pressable inline-flex min-h-[32px] max-w-full items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50 dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-300 dark:hover:bg-white/10 sm:whitespace-nowrap"
                         >
-                          <Copy className="h-3 w-3" aria-hidden="true" />
-                          {t('adminDuplicateTrip')}
+                          <Copy className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{t('adminDuplicateTrip')}</span>
                         </button>
                         {getTripLifecycleAction(trip.status) === 'dispatch' && (
                           <button
                             type="button"
                             onClick={() => onBulkDispatch(trip)}
-                            className="pressable inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#F26430] px-2.5 text-[11px] font-bold text-white hover:bg-[#DC501F]"
+                            className="pressable inline-flex min-h-[32px] max-w-full items-center gap-1 rounded-lg bg-[#F26430] px-2.5 text-[11px] font-bold text-white hover:bg-[#DC501F] sm:whitespace-nowrap"
                           >
-                            <Send className="h-3 w-3" aria-hidden="true" />
-                            {t('bulkDispatch')}
+                            <Send className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>{t('bulkDispatch')}</span>
                           </button>
                         )}
                         {getTripLifecycleAction(trip.status) === 'arrive' && (
                           <button
                             type="button"
                             onClick={() => onBulkArrive(trip)}
-                            className="pressable inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#0A7EA4] px-2.5 text-[11px] font-bold text-white hover:bg-[#086788]"
+                            className="pressable inline-flex min-h-[32px] max-w-full items-center gap-1 rounded-lg bg-[#0A7EA4] px-2.5 text-[11px] font-bold text-white hover:bg-[#086788] sm:whitespace-nowrap"
                           >
-                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            {t('markArrivedBtn')}
+                            <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>{t('markArrivedBtn')}</span>
                           </button>
                         )}
                         {getTripLifecycleAction(trip.status) === 'completed' && (
                           <button
                             type="button"
                             disabled
-                            className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[11px] font-bold text-slate-400 dark:bg-slate-800 dark:text-slate-500"
+                            className="inline-flex min-h-[32px] max-w-full items-center gap-1 rounded-lg bg-slate-100 px-2.5 text-[11px] font-bold text-slate-400 dark:bg-slate-800 dark:text-slate-500 sm:whitespace-nowrap"
                           >
-                            <Check className="h-3 w-3" aria-hidden="true" />
-                            {t('tripArrivedDoneBtn')}
+                            <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>{t('tripArrivedDoneBtn')}</span>
                           </button>
                         )}
                       </div>
@@ -1125,6 +1160,16 @@ export function AdminOverviewPanel({
           </section>
         </div>
       </div>
+
+      {/* Exchange Currency Rates Section */}
+      <AdminExchangeRatesPanel
+        fxRates={fxRates}
+        onSaveRate={onSaveFxRate}
+        onSaveAllRates={onSaveAllFxRates}
+        highlighted={fxHighlighted}
+        onRatesConfirmed={onRatesConfirmed}
+        onToast={onToast}
+      />
     </div>
   );
 }

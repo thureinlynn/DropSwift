@@ -226,6 +226,9 @@ interface AppContextValue {
   // Settings actions
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateFxRate: (currency: Exclude<CurrencyCode, 'MMK'>, mmkRate: number) => Promise<void>;
+  updateAllFxRates: (
+    rates: Record<Exclude<CurrencyCode, 'MMK'>, number>,
+  ) => Promise<{ ok: boolean; error?: string }>;
   // Booking actions
   createBooking: (input: CreateBookingInput) => Promise<BookingCreateResult>;
   // Admin actions
@@ -765,6 +768,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    try {
+      for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+        const key = window.sessionStorage.key(i);
+        if (key && key.startsWith('dropswift_fx_check_')) {
+          window.sessionStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
     await firebaseSignOut(auth);
     setCurrentUser(null);
     setBookings([]);
@@ -864,6 +877,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [facilities, settings.customFxToMmk],
+  );
+
+  const updateAllFxRates = useCallback(
+    async (
+      rates: Record<Exclude<CurrencyCode, 'MMK'>, number>,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can update exchange rates.' };
+      }
+      const nextFx: Record<Exclude<CurrencyCode, 'MMK'>, number> = {
+        ...settings.customFxToMmk,
+      };
+      const currencies: Exclude<CurrencyCode, 'MMK'>[] = [
+        'USD', 'EUR', 'JPY', 'KRW', 'SGD', 'CNY', 'THB',
+      ];
+      for (const code of currencies) {
+        const val = Number(rates[code]);
+        if (!Number.isFinite(val) || val <= 0 || val > 1000000) {
+          return { ok: false, error: `Please enter a valid positive MMK rate for ${code}.` };
+        }
+        nextFx[code] = val;
+      }
+
+      try {
+        await saveGlobalFxDoc(nextFx);
+        for (const f of facilities) {
+          if (f.currency === 'MMK') continue;
+          const nextRate = nextFx[f.currency];
+          if (nextRate && nextRate !== f.mmkFxRate) {
+            await upsertFacilityDoc({ ...f, mmkFxRate: nextRate });
+          }
+        }
+        setSettings((prev) => ({
+          ...prev,
+          customFxToMmk: nextFx,
+        }));
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save exchange rates.') };
+      }
+    },
+    [currentUser, facilities, isAdmin, settings.customFxToMmk],
   );
 
   const createBooking = useCallback(
@@ -1702,6 +1757,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       changePassword,
       updateSettings,
       updateFxRate,
+      updateAllFxRates,
       createBooking,
       saveFacility,
       saveTrip,
@@ -1753,6 +1809,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       changePassword,
       updateSettings,
       updateFxRate,
+      updateAllFxRates,
       createBooking,
       saveFacility,
       saveTrip,

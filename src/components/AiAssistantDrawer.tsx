@@ -12,10 +12,8 @@ import {
   Navigation,
   Package,
   Phone,
-  PlaneTakeoff,
   RotateCcw,
   Send,
-  ShieldCheck,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -26,14 +24,22 @@ import {
   buildAiAppContext,
   clearAiSessionMessages,
   detectToolStatusLabel,
+  formatToolLabel,
   loadAiSessionMessages,
   saveAiSessionMessages,
   savePendingAiDraft,
   sendAiAssistantMessage,
   trimAiHistory,
   type AiActionCard,
+  type AiAdminBulkArriveCard,
   type AiAdminBulkDispatchCard,
+  type AiAdminExpenseCard,
+  type AiAdminFxUpdateCard,
+  type AiAdminPaymentCard,
+  type AiAdminSectionTarget,
+  type AiAdminShiftCard,
   type AiAdminStatusCard,
+  type AiAdminTripCard,
   type AiBookingDraftCard,
   type AiChatMessage,
   type AiClientEffect,
@@ -41,9 +47,10 @@ import {
   type AiTabTarget,
   type AiUserRole,
 } from '../lib/aiAssistant';
-import type { Facility, PackageStatus, ShipmentTrip } from '../types/domain';
+import type { CurrencyCode, Facility, PackageStatus, ShipmentTrip } from '../types/domain';
 import { formatDateTime, formatShortDate, STATUS_LABELS } from '../utils/cargoLogic';
 import { formatMoney, formatPricePair } from '../utils/currency';
+import { AdminAiActionCards } from './ai/AdminAiActionCards';
 import { CopyButton } from './CopyButton';
 import { CountryFlag } from './CountryFlag';
 import { DropSwiftBotMascot } from './DropSwiftBotMascot';
@@ -51,10 +58,13 @@ import { DropSwiftBotMascot } from './DropSwiftBotMascot';
 interface AiAssistantDrawerProps {
   variant?: 'customer' | 'admin';
   onNavigateTab?: (tab: AiTabTarget) => void;
+  onAdminNavigateSection?: (section: AiAdminSectionTarget, bookingSearch?: string) => void;
+  onOpenProxyBooking?: (tripId?: string) => void;
   onOpenAuth?: (reason: string, afterAuth?: { type: 'tab'; tab: AiTabTarget } | { type: 'draft'; draft: AiBookingDraftCard }) => void;
   onOpenBookingForm?: (trip: ShipmentTrip, facility: Facility, draft?: AiBookingDraftCard) => void;
   onViewPackage?: (trackingCode: string) => void;
   onBookingCreated?: (trackingCode: string) => void;
+  onAdminToast?: (message: string) => void;
 }
 
 const STATUS_BADGE_CLASS: Record<PackageStatus, string> = {
@@ -88,10 +98,10 @@ function createWelcomeMessage(isAdmin: boolean, lang: 'en' | 'my'): AiChatMessag
   const content =
     lang === 'my'
       ? isAdmin
-        ? 'မင်္ဂလာပါ Admin! ခရီးစဉ်များ စစ်ဆေးခြင်း၊ ပါဆယ်အခြေအနေ ပြောင်းလဲခြင်းနှင့် Bulk Dispatch လုပ်ငန်းများကို ကူညီပေးနိုင်ပါတယ်။'
+        ? 'မင်္ဂလာပါ Admin! ကျွန်ုပ်သည် **DropSwift Ops AI** ဖြစ်ပါတယ်။ နေ့စဉ်လုပ်ငန်းအကျဉ်းချုပ်၊ ငွေလဲနှုန်းပြင်ဆင်ခြင်း၊ ပါဆယ်အခြေအနေ/အလေးချိန်ပြောင်းခြင်း၊ ငွေပေးချေမှု/အသုံးစရိတ်မှတ်ခြင်း၊ Cash Shift ဖွင့်/ပိတ်၊ ခရီးစဉ် Dispatch/Arrive နှင့် Customer စာတိုများကို တိုက်ရိုက် ကူညီပေးနိုင်ပါတယ်။'
         : 'မင်္ဂလာပါ! ကျွန်ုပ်သည် **DropSwift AI** ဖြစ်ပါတယ်။ ခရီးစဉ်ကြည့်ခြင်း၊ ဂိုဒေါင်လိပ်စာ ကူးယူခြင်း၊ ပို့ဆောင်ခ တွက်ချက်ခြင်း၊ ဘွတ်ကင်တင်ခြင်းနှင့် ပါဆယ်ခြေရာခံခြင်းတို့ကို မြန်မာ/အင်္ဂလိပ်လို မေးမြန်းနိုင်ပါတယ်။'
       : isAdmin
-        ? "Hi Admin! I'm **DropSwift AI**. Ask me to check upcoming trips, inspect package status, prepare a status update, or confirm a bulk trip dispatch."
+        ? "Hi Admin! I'm **DropSwift Ops AI**. Ask me to run live briefings, search customers/invoices, update FX rates, mark packages received with weight, record POS payments, log expenses, manage cash shifts, create trips, dispatch/arrive cargo, or draft Viber pickup slips."
         : "Hi! I'm **DropSwift AI**, your cargo co-pilot. Ask me for upcoming trips, warehouse addresses, shipping estimates, booking drafts, or package tracking — in **English** or **Myanmar Unicode**!";
   return {
     id: 'welcome-ai',
@@ -104,20 +114,37 @@ function createWelcomeMessage(isAdmin: boolean, lang: 'en' | 'my'): AiChatMessag
 export function AiAssistantDrawer({
   variant = 'customer',
   onNavigateTab,
+  onAdminNavigateSection,
+  onOpenProxyBooking,
   onOpenAuth,
   onOpenBookingForm,
   onViewPackage,
   onBookingCreated,
+  onAdminToast,
 }: AiAssistantDrawerProps) {
   const {
     currentUser,
     state,
     facilitiesById,
+    invoices,
+    payments,
+    expenses,
+    shifts,
+    activeShift,
     updateSettings,
+    updateFxRate,
+    updateAllFxRates,
     createBooking,
     updateBookingDetails,
     updatePackageStatus,
+    updateBookingPosStage,
     bulkDispatchTrip,
+    bulkArriveTrip,
+    recordPosPayment,
+    saveExpense,
+    openCashShift,
+    closeCashShift,
+    saveTrip,
   } = useApp();
   const { t, language } = useI18n();
 
@@ -151,22 +178,34 @@ export function AiAssistantDrawer({
   }, [isOpen, messages, isLoading]);
 
   useEffect(() => {
-    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
+      if (e.key === 'Escape' && isOpen) {
+        setIsOpen(false);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && variant === 'admin' && isAdmin) {
+        e.preventDefault();
+        setIsOpen((prev) => !prev);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isAdmin, variant]);
+
+  useEffect(() => {
+    if (isOpen) {
+      const id = window.setTimeout(() => inputRef.current?.focus(), 140);
+      return () => window.clearTimeout(id);
+    }
   }, [isOpen]);
 
   const quickChips = useMemo(() => {
     if (language === 'my') {
       if (variant === 'admin' && isAdmin) {
         return [
-          'ထွက်မည့် ခရီးစဉ်များ',
-          'Thailand လိပ်စာ ပြပါ',
-          'ပါဆယ်အခြေအနေ စစ်မယ်',
-          'MMK နဲ့ ဈေးနှုန်းပြပါ',
+          'ဒီနေ့ လုပ်ငန်းအကျဉ်းချုပ် ပြပါ',
+          'ငွေမပေးရသေးတဲ့ ဘောင်ချာများ',
+          'ငွေလဲနှုန်း ပြင်မယ်',
+          'အသုံးစရိတ် မှတ်မယ်',
+          activeShift ? 'Cash shift ပိတ်မယ်' : 'Cash shift ဖွင့်မယ်',
         ];
       }
       return [
@@ -178,15 +217,24 @@ export function AiAssistantDrawer({
       ];
     }
     if (variant === 'admin' && isAdmin) {
-      const nextOpen = state.trips.find(
-        (tr) => tr.status === 'scheduled' || tr.status === 'boarding',
+      const nextDispatch = state.trips.find(
+        (tr) =>
+          (tr.status === 'scheduled' || tr.status === 'boarding') &&
+          state.bookings.some((b) => b.tripId === tr.id && b.status === 'received'),
+      );
+      const nextArrive = state.trips.find(
+        (tr) =>
+          tr.status === 'departed' &&
+          state.bookings.some((b) => b.tripId === tr.id && b.status === 'in_transit'),
       );
       return [
-        'Upcoming trips',
-        nextOpen ? `Bulk dispatch ${nextOpen.tripCode}` : 'Upcoming dispatches',
-        'Track packages',
-        'Show prices in MMK',
-      ];
+        'Daily ops briefing',
+        ...(nextDispatch ? [`Bulk dispatch ${nextDispatch.tripCode}`] : []),
+        ...(nextArrive ? [`Mark trip ${nextArrive.tripCode} arrived`] : []),
+        'Unpaid invoices',
+        'New booking on behalf',
+        activeShift ? 'Close cash shift' : 'Open cash shift',
+      ].slice(0, 5);
     }
     return [
       'Upcoming trips',
@@ -195,7 +243,7 @@ export function AiAssistantDrawer({
       'Track my packages',
       'Show prices in MMK',
     ];
-  }, [isAdmin, language, state.trips, variant]);
+  }, [activeShift, isAdmin, language, state.bookings, state.trips, variant]);
 
   const updateCardInMessages = useCallback(
     (cardId: string, updater: (card: AiActionCard) => AiActionCard) => {
@@ -240,10 +288,14 @@ export function AiAssistantDrawer({
             continue;
           }
           onNavigateTab?.(eff.tab);
+        } else if (eff.type === 'admin_navigate' && isAdmin) {
+          onAdminNavigateSection?.(eff.section, eff.bookingSearch);
+        } else if (eff.type === 'admin_open_proxy_booking' && isAdmin) {
+          onOpenProxyBooking?.(eff.tripId);
         }
       }
     },
-    [isAdmin, isAuthenticated, onNavigateTab, onOpenAuth, updateSettings],
+    [isAdmin, isAuthenticated, onAdminNavigateSection, onNavigateTab, onOpenAuth, onOpenProxyBooking, updateSettings],
   );
 
   const sendMessage = useCallback(
@@ -264,10 +316,17 @@ export function AiAssistantDrawer({
       setLoadingLabel(detectToolStatusLabel(text, language));
 
       try {
+        const appContext = buildAiAppContext(
+          state,
+          currentUser,
+          isAdmin
+            ? { invoices, payments, expenses, shifts, users: state.users }
+            : undefined,
+        );
         const response = await sendAiAssistantMessage({
           message: text,
           history: trimAiHistory(messages),
-          appContext: buildAiAppContext(state, currentUser),
+          appContext,
           userRole,
           isAuthenticated,
         });
@@ -298,10 +357,15 @@ export function AiAssistantDrawer({
       appendAssistantNote,
       applyClientEffects,
       currentUser,
+      expenses,
+      invoices,
+      isAdmin,
       isAuthenticated,
       isLoading,
       language,
       messages,
+      payments,
+      shifts,
       state,
       userRole,
     ],
@@ -424,14 +488,27 @@ export function AiAssistantDrawer({
     if (!isAdmin) return;
     const booking = state.bookings.find((b) => b.id === card.bookingId);
     const fac = booking ? facilitiesById[booking.facilityId] : undefined;
+    const location = fac?.city || 'Hub';
+    const note = card.note || `Status updated to ${STATUS_LABELS[card.newStatus]} via DropSwift Ops AI`;
     setBusyCardId(card.id);
     try {
-      const res = await updatePackageStatus(
-        card.bookingId,
-        card.newStatus,
-        fac?.city || 'Hub',
-        card.note || `Status updated to ${STATUS_LABELS[card.newStatus]} via DropSwift AI`,
-      );
+      const res = card.posStage
+        ? await updateBookingPosStage(
+            card.bookingId,
+            card.posStage,
+            location,
+            note,
+            card.confirmedWeightKg,
+          )
+        : await updatePackageStatus(
+            card.bookingId,
+            card.newStatus,
+            location,
+            note,
+            card.confirmedWeightKg
+              ? { confirmedWeightKg: card.confirmedWeightKg }
+              : undefined,
+          );
       if (!res.ok) {
         appendAssistantNote(res.error || 'Could not update package status.', true);
         return;
@@ -439,9 +516,11 @@ export function AiAssistantDrawer({
       updateCardInMessages(card.id, (c) =>
         c.type === 'admin_status_confirm' ? { ...c, status: 'confirmed' } : c,
       );
-      appendAssistantNote(
-        `Package **${card.trackingCode}** updated to **${STATUS_LABELS[card.newStatus]}**.`,
-      );
+      const msg = `Package **${card.trackingCode}** updated to **${STATUS_LABELS[card.newStatus]}**${
+        card.confirmedWeightKg ? ` (${card.confirmedWeightKg} kg confirmed)` : ''
+      }.`;
+      appendAssistantNote(msg);
+      onAdminToast?.(`Updated ${card.trackingCode} → ${STATUS_LABELS[card.newStatus]}`);
     } finally {
       setBusyCardId(null);
     }
@@ -462,6 +541,203 @@ export function AiAssistantDrawer({
       appendAssistantNote(
         `Dispatched **${res.tripCode}** — marked **Departed** and moved **${res.dispatchedCount}** received package${res.dispatchedCount === 1 ? '' : 's'} to In Transit.`,
       );
+      onAdminToast?.(`Dispatched ${res.tripCode} (${res.dispatchedCount} pkgs)`);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleConfirmAdminBulkArrive = async (card: AiAdminBulkArriveCard) => {
+    if (!isAdmin) return;
+    setBusyCardId(card.id);
+    try {
+      const res = await bulkArriveTrip(card.tripId);
+      if (!res) {
+        appendAssistantNote('Trip cannot be marked arrived right now.', true);
+        return;
+      }
+      updateCardInMessages(card.id, (c) =>
+        c.type === 'admin_bulk_arrive_confirm' ? { ...c, status: 'confirmed' } : c,
+      );
+      appendAssistantNote(
+        `Trip **${res.tripCode}** marked **Arrived** — **${res.arrivedCount}** package${res.arrivedCount === 1 ? '' : 's'} moved to **Ready for Pickup**.`,
+      );
+      onAdminToast?.(`Trip ${res.tripCode} arrived (${res.arrivedCount} ready)`);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleConfirmAdminFxUpdate = async (card: AiAdminFxUpdateCard) => {
+    if (!isAdmin) return;
+    setBusyCardId(card.id);
+    try {
+      if (card.updates.length === 1) {
+        const u = card.updates[0];
+        await updateFxRate(u.currency, u.newRate);
+      } else {
+        const merged: Record<Exclude<CurrencyCode, 'MMK'>, number> = {
+          ...state.settings.customFxToMmk,
+        };
+        for (const u of card.updates) {
+          merged[u.currency] = u.newRate;
+        }
+        const res = await updateAllFxRates(merged);
+        if (!res.ok) {
+          appendAssistantNote(res.error || 'Could not update exchange rates.', true);
+          return;
+        }
+      }
+      updateCardInMessages(card.id, (c) =>
+        c.type === 'admin_fx_update_confirm' ? { ...c, status: 'confirmed' } : c,
+      );
+      const summary = card.updates.map((u) => `${u.currency}=${u.newRate}`).join(', ');
+      appendAssistantNote(`Exchange rates updated & synced across hubs: **${summary}**.`);
+      onAdminToast?.(`Updated FX rates: ${summary}`);
+    } catch (err) {
+      appendAssistantNote(err instanceof Error ? err.message : 'FX rate update failed.', true);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleConfirmAdminPayment = async (card: AiAdminPaymentCard) => {
+    if (!isAdmin) return;
+    setBusyCardId(card.id);
+    try {
+      const res = await recordPosPayment({
+        invoiceId: card.invoiceId,
+        amount: card.amount,
+        method: card.method,
+        referenceNumber: card.referenceNumber,
+        isRefund: card.isRefund,
+        shiftId: activeShift?.id,
+        notes: card.notes || `Recorded via DropSwift Ops AI`,
+      });
+      if (!res.ok) {
+        appendAssistantNote(res.error || 'Could not record payment.', true);
+        return;
+      }
+      updateCardInMessages(card.id, (c) =>
+        c.type === 'admin_payment_confirm' ? { ...c, status: 'confirmed' } : c,
+      );
+      appendAssistantNote(
+        `${card.isRefund ? 'Refund' : 'Payment'} of **${formatMoney(card.amount, card.currency)}** recorded for **${card.invoiceNumber}** (${res.payment?.receiptNumber || 'receipt issued'}).`,
+      );
+      onAdminToast?.(`Payment recorded for ${card.invoiceNumber}`);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleConfirmAdminExpense = async (card: AiAdminExpenseCard) => {
+    if (!isAdmin) return;
+    setBusyCardId(card.id);
+    try {
+      const res = await saveExpense({
+        category: card.category,
+        description: card.description,
+        amount: card.amount,
+        currency: card.currency,
+        tripId: card.tripId,
+        shiftId: card.shiftId,
+        vendor: card.vendor,
+        referenceNumber: card.referenceNumber,
+        incurredAt: new Date().toISOString(),
+      });
+      if (!res.ok) {
+        appendAssistantNote(res.error || 'Could not log expense.', true);
+        return;
+      }
+      updateCardInMessages(card.id, (c) =>
+        c.type === 'admin_expense_confirm' ? { ...c, status: 'confirmed' } : c,
+      );
+      appendAssistantNote(
+        `Expense logged: **${formatMoney(card.amount, card.currency)}** — ${card.description}${card.tripCode ? ` (${card.tripCode})` : ''}.`,
+      );
+      onAdminToast?.(`Logged expense: ${formatMoney(card.amount, card.currency)}`);
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleConfirmAdminShift = async (card: AiAdminShiftCard) => {
+    if (!isAdmin) return;
+    setBusyCardId(card.id);
+    try {
+      if (card.action === 'open') {
+        const res = await openCashShift({
+          registerName: card.registerName,
+          currency: card.currency,
+          openingFloat: card.openingFloat ?? 0,
+          notes: card.notes,
+        });
+        if (!res.ok) {
+          appendAssistantNote(res.error || 'Could not open cash shift.', true);
+          return;
+        }
+        updateCardInMessages(card.id, (c) =>
+          c.type === 'admin_shift_confirm' ? { ...c, status: 'confirmed' } : c,
+        );
+        appendAssistantNote(
+          `Cash shift opened for **${card.registerName}** with **${formatMoney(card.openingFloat ?? 0, card.currency)}** float.`,
+        );
+        onAdminToast?.(`Opened shift: ${card.registerName}`);
+      } else {
+        if (!card.shiftId) {
+          appendAssistantNote('Shift ID missing.', true);
+          return;
+        }
+        const res = await closeCashShift({
+          shiftId: card.shiftId,
+          actualClosingCash: card.actualClosingCash ?? 0,
+          notes: card.notes,
+        });
+        if (!res.ok) {
+          appendAssistantNote(res.error || 'Could not close cash shift.', true);
+          return;
+        }
+        updateCardInMessages(card.id, (c) =>
+          c.type === 'admin_shift_confirm' ? { ...c, status: 'confirmed' } : c,
+        );
+        appendAssistantNote(
+          `Cash shift **${card.registerName}** closed. Actual counted: **${formatMoney(card.actualClosingCash ?? 0, card.currency)}**.`,
+        );
+        onAdminToast?.(`Closed shift: ${card.registerName}`);
+      }
+    } finally {
+      setBusyCardId(null);
+    }
+  };
+
+  const handleConfirmAdminTrip = async (card: AiAdminTripCard) => {
+    if (!isAdmin) return;
+    setBusyCardId(card.id);
+    try {
+      const tripPayload: ShipmentTrip = {
+        id: card.mode === 'update' && card.tripId ? card.tripId : `trip-${Date.now()}`,
+        tripCode: card.tripCode,
+        facilityId: card.facilityId,
+        originCity: card.originCity,
+        destinationCity: card.destinationCity,
+        departureDate: card.departureDate,
+        cutoffDate: card.cutoffDate,
+        estimatedDurationDays: card.estimatedDurationDays,
+        status: card.tripStatus,
+        rateCard: card.rateCard,
+      };
+      const res = await saveTrip(tripPayload);
+      if (!res.ok) {
+        appendAssistantNote(res.error || 'Could not save trip.', true);
+        return;
+      }
+      updateCardInMessages(card.id, (c) =>
+        c.type === 'admin_trip_confirm' ? { ...c, status: 'confirmed' } : c,
+      );
+      appendAssistantNote(
+        `Trip **${card.tripCode}** ${card.mode === 'create' ? 'created' : 'updated'} successfully.`,
+      );
+      onAdminToast?.(`${card.mode === 'create' ? 'Created' : 'Updated'} trip ${card.tripCode}`);
     } finally {
       setBusyCardId(null);
     }
@@ -917,106 +1193,34 @@ export function AiAssistantDrawer({
       );
     }
 
-    if (card.type === 'admin_status_confirm' && isAdmin) {
-      const isBusy = busyCardId === card.id;
+    if (isAdmin && card.type.startsWith('admin_')) {
       return (
-        <div
+        <AdminAiActionCards
           key={card.id}
-          className="mt-2.5 rounded-xl border-2 border-[#1B365D]/30 bg-slate-50 p-3 text-xs dark:border-amber-400/35 dark:bg-[#112A42]"
-        >
-          <p className="flex items-center gap-1.5 font-bold text-[#1B365D] dark:text-amber-300">
-            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Admin Confirmation · Status Update
-          </p>
-          <p className="mt-1 text-slate-700 dark:text-slate-200">
-            <span className="font-mono font-bold">{card.trackingCode}</span>:{' '}
-            {STATUS_LABELS[card.currentStatus]} → <strong>{STATUS_LABELS[card.newStatus]}</strong>
-          </p>
-          {card.note && <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{card.note}</p>}
-          {card.status === 'pending' ? (
-            <div className="mt-2.5 flex gap-2">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleConfirmAdminStatus(card)}
-                className="pressable min-h-[36px] flex-1 rounded-lg bg-[#1B365D] px-3 font-bold text-white hover:bg-[#0B2239] disabled:opacity-60"
-              >
-                {isBusy ? 'Updating...' : 'Confirm Status Update'}
-              </button>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() =>
-                  updateCardInMessages(card.id, (c) =>
-                    c.type === 'admin_status_confirm' ? { ...c, status: 'cancelled' } : c,
-                  )
-                }
-                className="pressable min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-bold text-slate-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <p className="mt-2 font-bold text-emerald-700 dark:text-emerald-300">
-              {card.status === 'confirmed' ? 'Status updated & logged.' : 'Cancelled.'}
-            </p>
-          )}
-        </div>
-      );
-    }
-
-    if (card.type === 'admin_bulk_dispatch_confirm' && isAdmin) {
-      const isBusy = busyCardId === card.id;
-      return (
-        <div
-          key={card.id}
-          className="mt-2.5 rounded-xl border-2 border-[#F26430]/40 bg-orange-50/70 p-3 text-xs dark:border-orange-400/40 dark:bg-orange-950/30"
-        >
-          <p className="flex items-center gap-1.5 font-bold text-[#9A3412] dark:text-orange-200">
-            <PlaneTakeoff className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Admin Confirmation · Bulk Dispatch
-          </p>
-          <p className="mt-1 text-slate-800 dark:text-slate-100">
-            Trip <span className="font-mono font-bold">{card.tripCode}</span> will be marked{' '}
-            <strong>Departed</strong>.{' '}
-            <strong>{card.receivedCount}</strong> received package
-            {card.receivedCount === 1 ? '' : 's'} will move to <strong>In Transit</strong>.
-          </p>
-          {card.bookedCount > 0 && (
-            <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-800 dark:text-amber-300">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {card.bookedCount} unreceived (Booked) package{card.bookedCount === 1 ? '' : 's'} will stay untouched.
-            </p>
-          )}
-          {card.status === 'pending' ? (
-            <div className="mt-2.5 flex gap-2">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleConfirmAdminBulkDispatch(card)}
-                className="pressable min-h-[36px] flex-1 rounded-lg bg-[#F26430] px-3 font-bold text-white hover:bg-[#DC501F] disabled:opacity-60"
-              >
-                {isBusy ? 'Dispatching...' : 'Confirm Bulk Dispatch'}
-              </button>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() =>
-                  updateCardInMessages(card.id, (c) =>
-                    c.type === 'admin_bulk_dispatch_confirm' ? { ...c, status: 'cancelled' } : c,
-                  )
-                }
-                className="pressable min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-bold text-slate-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <p className="mt-2 font-bold text-emerald-700 dark:text-emerald-300">
-              {card.status === 'confirmed' ? 'Trip dispatched!' : 'Cancelled.'}
-            </p>
-          )}
-        </div>
+          card={card as never}
+          busy={busyCardId === card.id}
+          onCancel={(cardId) =>
+            updateCardInMessages(cardId, (c) =>
+              'status' in c && c.status === 'pending' ? { ...c, status: 'cancelled' } : c,
+            )
+          }
+          onConfirmStatus={(c) => void handleConfirmAdminStatus(c)}
+          onConfirmBulkDispatch={(c) => void handleConfirmAdminBulkDispatch(c)}
+          onConfirmBulkArrive={(c) => void handleConfirmAdminBulkArrive(c)}
+          onConfirmFxUpdate={(c) => void handleConfirmAdminFxUpdate(c)}
+          onConfirmPayment={(c) => void handleConfirmAdminPayment(c)}
+          onConfirmExpense={(c) => void handleConfirmAdminExpense(c)}
+          onConfirmShift={(c) => void handleConfirmAdminShift(c)}
+          onConfirmTrip={(c) => void handleConfirmAdminTrip(c)}
+          onOpenProxyBooking={(tripId) => {
+            setIsOpen(false);
+            onOpenProxyBooking?.(tripId);
+          }}
+          onAdminNavigate={(section, bookingSearch) => {
+            onAdminNavigateSection?.(section, bookingSearch);
+          }}
+          onQuickPrompt={(prompt) => void sendMessage(prompt)}
+        />
       );
     }
 
@@ -1030,7 +1234,7 @@ export function AiAssistantDrawer({
 
   const panelClass =
     variant === 'admin'
-      ? 'animate-ai-drawer lg:animate-ai-panel fixed inset-x-2 bottom-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-50 flex max-h-[82dvh] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#F4F8FB] shadow-2xl dark:border-sky-300/20 dark:bg-[#081928] lg:inset-y-0 lg:inset-x-auto lg:left-auto lg:right-0 lg:max-h-none lg:w-[420px] lg:rounded-none lg:rounded-l-2xl'
+      ? 'animate-ai-drawer lg:animate-ai-panel fixed inset-x-2 bottom-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-50 flex max-h-[84dvh] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#F4F8FB] shadow-2xl dark:border-sky-300/20 dark:bg-[#081928] lg:inset-y-0 lg:inset-x-auto lg:left-auto lg:right-0 lg:max-h-none lg:w-[450px] lg:rounded-none lg:rounded-l-2xl'
       : 'animate-ai-drawer fixed inset-x-2 bottom-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] z-50 flex max-h-[82dvh] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#F4F8FB] shadow-2xl dark:border-sky-300/20 dark:bg-[#081928] md:inset-x-auto md:bottom-6 md:right-6 md:h-[640px] md:max-h-[calc(100dvh-3rem)] md:w-[410px] md:rounded-2xl';
 
   return (
@@ -1091,7 +1295,7 @@ export function AiAssistantDrawer({
                     {isLoading
                       ? loadingLabel || 'Working...'
                       : variant === 'admin' && isAdmin
-                        ? 'Admin Ops Assistant'
+                        ? 'Ops Copilot · Ctrl+K'
                         : 'English & Myanmar Cargo Co-Pilot'}
                   </p>
                 </div>
@@ -1125,6 +1329,18 @@ export function AiAssistantDrawer({
                   key={msg.id}
                   className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
+                  {msg.role === 'assistant' && msg.toolNamesUsed && msg.toolNamesUsed.length > 0 && isAdmin && (
+                    <div className="mb-1 flex flex-wrap gap-1 px-1">
+                      {Array.from(new Set(msg.toolNamesUsed)).slice(0, 4).map((tn) => (
+                        <span
+                          key={tn}
+                          className="rounded-md bg-[#E9F5FA] px-1.5 py-0.5 text-[10px] font-bold text-[#0A7EA4] dark:bg-sky-950/70 dark:text-sky-300"
+                        >
+                          {formatToolLabel(tn)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div
                     className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
                       msg.role === 'user'

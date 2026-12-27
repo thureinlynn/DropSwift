@@ -1,10 +1,17 @@
 import type {
   AppDataState,
+  CashShift,
   CurrencyCode,
+  ExpenseCategory,
+  ExpenseRecord,
   Facility,
+  Invoice,
   PackageBooking,
   PackageItem,
   PackageStatus,
+  PaymentMethod,
+  PaymentRecord,
+  PosIntakeStage,
   RateCardItem,
   RegionCode,
   ShipmentTrip,
@@ -13,15 +20,23 @@ import type {
 } from '../types/domain';
 import {
   calculatePackageItemLineTotal,
+  resolveEffectiveTripStatus,
   sortTripsByNearestDeparture,
 } from '../utils/cargoLogic';
 
 export const AI_SESSION_STORAGE_KEY = 'dropswift_ai_chat_history_v1';
 export const AI_PENDING_DRAFT_KEY = 'dropswift_ai_pending_draft_v1';
-export const AI_MAX_HISTORY = 10;
+export const AI_MAX_HISTORY = 14;
 
 export type AiUserRole = 'guest' | 'user' | 'admin';
 export type AiTabTarget = 'home' | 'package' | 'profile' | 'admin';
+export type AiAdminSectionTarget =
+  | 'overview'
+  | 'pos'
+  | 'facilities'
+  | 'trips'
+  | 'bookings'
+  | 'admins';
 
 export interface AiTripPreview {
   tripId: string;
@@ -161,6 +176,8 @@ export interface AiAdminStatusCard {
   trackingCode: string;
   currentStatus: PackageStatus;
   newStatus: PackageStatus;
+  confirmedWeightKg?: number;
+  posStage?: PosIntakeStage;
   note?: string;
   status: 'pending' | 'confirmed' | 'cancelled';
 }
@@ -175,6 +192,172 @@ export interface AiAdminBulkDispatchCard {
   status: 'pending' | 'confirmed' | 'cancelled';
 }
 
+export interface AiAdminBulkArriveCard {
+  id: string;
+  type: 'admin_bulk_arrive_confirm';
+  tripId: string;
+  tripCode: string;
+  inTransitCount: number;
+  otherCount: number;
+  status: 'pending' | 'confirmed' | 'cancelled';
+}
+
+export interface AiAdminFxUpdateItem {
+  currency: Exclude<CurrencyCode, 'MMK'>;
+  currentRate: number;
+  newRate: number;
+}
+
+export interface AiAdminFxUpdateCard {
+  id: string;
+  type: 'admin_fx_update_confirm';
+  updates: AiAdminFxUpdateItem[];
+  status: 'pending' | 'confirmed' | 'cancelled';
+}
+
+export interface AiAdminPaymentCard {
+  id: string;
+  type: 'admin_payment_confirm';
+  invoiceId: string;
+  invoiceNumber: string;
+  trackingCode: string;
+  customerName: string;
+  currency: CurrencyCode;
+  currentBalanceDue: number;
+  amount: number;
+  method: Exclude<PaymentMethod, 'split'>;
+  referenceNumber?: string;
+  isRefund: boolean;
+  notes?: string;
+  status: 'pending' | 'confirmed' | 'cancelled';
+}
+
+export interface AiAdminExpenseCard {
+  id: string;
+  type: 'admin_expense_confirm';
+  category: ExpenseCategory;
+  description: string;
+  amount: number;
+  currency: CurrencyCode;
+  tripId?: string;
+  tripCode?: string;
+  vendor?: string;
+  referenceNumber?: string;
+  shiftId?: string;
+  status: 'pending' | 'confirmed' | 'cancelled';
+}
+
+export interface AiAdminShiftCard {
+  id: string;
+  type: 'admin_shift_confirm';
+  action: 'open' | 'close';
+  shiftId?: string;
+  registerName: string;
+  currency: CurrencyCode;
+  openingFloat?: number;
+  expectedClosingCash?: number;
+  actualClosingCash?: number;
+  notes?: string;
+  status: 'pending' | 'confirmed' | 'cancelled';
+}
+
+export interface AiAdminTripCard {
+  id: string;
+  type: 'admin_trip_confirm';
+  mode: 'create' | 'update';
+  tripId?: string;
+  tripCode: string;
+  facilityId: string;
+  originCity: string;
+  destinationCity: string;
+  departureDate: string;
+  cutoffDate: string;
+  estimatedDurationDays: string;
+  tripStatus: TripStatus;
+  rateCard: RateCardItem[];
+  status: 'pending' | 'confirmed' | 'cancelled';
+}
+
+export interface AiAdminOpsBriefingCard {
+  id: string;
+  type: 'admin_ops_briefing';
+  totalBookings: number;
+  bookedCount: number;
+  receivedCount: number;
+  inTransitCount: number;
+  readyForPickupCount: number;
+  deliveredCount: number;
+  unpaidInvoiceCount: number;
+  totalArMmk: number;
+  totalExpensesMmk: number;
+  totalCollectedMmk: number;
+  netCashMmk: number;
+  openShiftCount: number;
+  dispatchReadyTrips: Array<{
+    tripId: string;
+    tripCode: string;
+    receivedCount: number;
+    status: TripStatus;
+  }>;
+  arriveReadyTrips: Array<{
+    tripId: string;
+    tripCode: string;
+    inTransitCount: number;
+  }>;
+}
+
+export interface AiAdminMessageDraftCard {
+  id: string;
+  type: 'admin_message_draft';
+  title: string;
+  channel: 'viber' | 'messenger' | 'sms' | 'whatsapp';
+  trackingCode?: string;
+  recipientName?: string;
+  messageText: string;
+}
+
+export interface AiAdminRecordsCard {
+  id: string;
+  type: 'admin_records';
+  query: string;
+  bookings: Array<{
+    bookingId: string;
+    trackingCode: string;
+    recipientName: string;
+    recipientPhone: string;
+    status: PackageStatus;
+    currency: CurrencyCode;
+    totalAmount: number;
+    paymentStatus?: string;
+    tripCode?: string;
+  }>;
+  invoices: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    trackingCode: string;
+    customerName: string;
+    currency: CurrencyCode;
+    grandTotal: number;
+    balanceDue: number;
+    status: string;
+  }>;
+}
+
+export interface AiAdminOpenProxyCard {
+  id: string;
+  type: 'admin_open_proxy';
+  tripId?: string;
+  tripCode?: string;
+  reason?: string;
+}
+
+export interface AiAdminNavigateCard {
+  id: string;
+  type: 'admin_navigation';
+  section: AiAdminSectionTarget;
+  bookingSearch?: string;
+}
+
 export type AiActionCard =
   | AiTripsCard
   | AiFacilityCard
@@ -186,7 +369,18 @@ export type AiActionCard =
   | AiNavigationCard
   | AiAuthRequiredCard
   | AiAdminStatusCard
-  | AiAdminBulkDispatchCard;
+  | AiAdminBulkDispatchCard
+  | AiAdminBulkArriveCard
+  | AiAdminFxUpdateCard
+  | AiAdminPaymentCard
+  | AiAdminExpenseCard
+  | AiAdminShiftCard
+  | AiAdminTripCard
+  | AiAdminOpsBriefingCard
+  | AiAdminMessageDraftCard
+  | AiAdminRecordsCard
+  | AiAdminOpenProxyCard
+  | AiAdminNavigateCard;
 
 export type AiClientEffect =
   | {
@@ -196,6 +390,15 @@ export type AiClientEffect =
   | {
       type: 'navigate_to_tab';
       tab: AiTabTarget;
+    }
+  | {
+      type: 'admin_navigate';
+      section: AiAdminSectionTarget;
+      bookingSearch?: string;
+    }
+  | {
+      type: 'admin_open_proxy_booking';
+      tripId?: string;
     };
 
 export interface AiChatMessage {
@@ -209,6 +412,86 @@ export interface AiChatMessage {
   isError?: boolean;
 }
 
+export interface AiAdminInvoiceSummary {
+  id: string;
+  invoiceNumber: string;
+  bookingId: string;
+  trackingCode: string;
+  tripId: string;
+  customerName: string;
+  customerPhone: string;
+  currency: CurrencyCode;
+  mmkFxRateSnapshot: number;
+  grandTotal: number;
+  paidAmount: number;
+  balanceDue: number;
+  status: Invoice['status'];
+  dueDate?: string;
+  createdAt: string;
+}
+
+export interface AiAdminExpenseSummary {
+  id: string;
+  category: ExpenseCategory;
+  description: string;
+  amount: number;
+  currency: CurrencyCode;
+  amountMmkSnapshot: number;
+  tripId?: string;
+  tripCode?: string;
+  vendor?: string;
+  incurredAt: string;
+}
+
+export interface AiAdminShiftSummary {
+  id: string;
+  registerName: string;
+  currency: CurrencyCode;
+  status: CashShift['status'];
+  openingFloat: number;
+  cashCollected: number;
+  transferCollected: number;
+  cardCollected: number;
+  walletCollected: number;
+  cashRefunds: number;
+  pettyCashTotal: number;
+  openedAt: string;
+  expectedClosingCash?: number;
+  actualClosingCash?: number;
+  variance?: number;
+}
+
+export interface AiAdminPaymentSummary {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  trackingCode: string;
+  customerName: string;
+  currency: CurrencyCode;
+  amount: number;
+  amountMmkSnapshot: number;
+  method: PaymentMethod;
+  isRefund: boolean;
+  referenceNumber?: string;
+  paidAt: string;
+}
+
+export interface AiAdminCustomerSummary {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  role: 'user' | 'admin';
+}
+
+export interface AiAdminOpsSnapshot {
+  invoices: AiAdminInvoiceSummary[];
+  payments: AiAdminPaymentSummary[];
+  expenses: AiAdminExpenseSummary[];
+  shifts: AiAdminShiftSummary[];
+  customers: AiAdminCustomerSummary[];
+}
+
 export interface AiAssistantContextSnapshot {
   facilities: Facility[];
   shipmentTrips: ShipmentTrip[];
@@ -219,6 +502,7 @@ export interface AiAssistantContextSnapshot {
     fxToMmk: Record<string, number>;
     language: 'en' | 'my';
   };
+  adminOps?: AiAdminOpsSnapshot;
 }
 
 export interface AiChatRequest {
@@ -237,15 +521,131 @@ export interface AiChatResponse {
   source: 'gemini';
 }
 
+export interface AdminFinanceSources {
+  invoices: Invoice[];
+  payments: PaymentRecord[];
+  expenses: ExpenseRecord[];
+  shifts: CashShift[];
+  users?: UserAccount[];
+}
+
 export const BURMESE_REGEX = /[\u1000-\u109F]/;
 
 export function isBurmeseText(text: string): boolean {
   return BURMESE_REGEX.test(text);
 }
 
+/**
+ * Pure deterministic summary helper for live Admin Ops KPIs.
+ * Shared across unit tests and UI components for exact figures.
+ */
+export function computeAdminOpsSummary(params: {
+  bookings: PackageBooking[];
+  trips: ShipmentTrip[];
+  invoices?: AiAdminInvoiceSummary[];
+  payments?: AiAdminPaymentSummary[];
+  expenses?: AiAdminExpenseSummary[];
+  shifts?: AiAdminShiftSummary[];
+  fxToMmk?: Record<string, number>;
+}): Omit<AiAdminOpsBriefingCard, 'id' | 'type'> {
+  const {
+    bookings,
+    trips,
+    invoices = [],
+    payments = [],
+    expenses = [],
+    shifts = [],
+    fxToMmk = {},
+  } = params;
+
+  const toMmk = (amount: number, currency: CurrencyCode, snap?: number) => {
+    if (currency === 'MMK') return Math.round(amount);
+    const rate = snap && snap > 0 ? snap : fxToMmk[currency] || 1;
+    return Math.round(amount * rate);
+  };
+
+  let bookedCount = 0;
+  let receivedCount = 0;
+  let inTransitCount = 0;
+  let readyForPickupCount = 0;
+  let deliveredCount = 0;
+
+  for (const b of bookings) {
+    if (b.status === 'booked') bookedCount += 1;
+    else if (b.status === 'received') receivedCount += 1;
+    else if (b.status === 'in_transit') inTransitCount += 1;
+    else if (b.status === 'ready_for_pickup') readyForPickupCount += 1;
+    else if (b.status === 'delivered') deliveredCount += 1;
+  }
+
+  let unpaidInvoiceCount = 0;
+  let totalArMmk = 0;
+  for (const inv of invoices) {
+    if ((inv.status === 'unpaid' || inv.status === 'partial') && inv.balanceDue > 0) {
+      unpaidInvoiceCount += 1;
+      totalArMmk += toMmk(inv.balanceDue, inv.currency, inv.mmkFxRateSnapshot);
+    }
+  }
+
+  const totalCollectedMmk = payments.reduce(
+    (sum, p) => sum + (p.isRefund ? -Math.abs(p.amountMmkSnapshot) : Math.abs(p.amountMmkSnapshot)),
+    0,
+  );
+  const totalExpensesMmk = expenses.reduce((sum, e) => sum + Math.abs(e.amountMmkSnapshot), 0);
+  const openShiftCount = shifts.filter((s) => s.status === 'open').length;
+
+  const dispatchReadyTrips = trips
+    .map((t) => {
+      const eff = resolveEffectiveTripStatus(t);
+      if (eff === 'departed' || eff === 'arrived') return null;
+      const rec = bookings.filter((b) => b.tripId === t.id && b.status === 'received').length;
+      if (rec === 0) return null;
+      return {
+        tripId: t.id,
+        tripCode: t.tripCode,
+        receivedCount: rec,
+        status: eff,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null)
+    .slice(0, 6);
+
+  const arriveReadyTrips = trips
+    .map((t) => {
+      if (t.status !== 'departed') return null;
+      const transit = bookings.filter((b) => b.tripId === t.id && b.status === 'in_transit').length;
+      if (transit === 0) return null;
+      return {
+        tripId: t.id,
+        tripCode: t.tripCode,
+        inTransitCount: transit,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null)
+    .slice(0, 6);
+
+  return {
+    totalBookings: bookings.length,
+    bookedCount,
+    receivedCount,
+    inTransitCount,
+    readyForPickupCount,
+    deliveredCount,
+    unpaidInvoiceCount,
+    totalArMmk: Math.round(totalArMmk),
+    totalExpensesMmk: Math.round(totalExpensesMmk),
+    totalCollectedMmk: Math.round(totalCollectedMmk),
+    netCashMmk: Math.round(totalCollectedMmk - totalExpensesMmk),
+    openShiftCount,
+    dispatchReadyTrips,
+    arriveReadyTrips,
+  };
+}
+
 export function buildAiAppContext(
   state: AppDataState,
   currentUser: UserAccount | null,
+  adminFinance?: AdminFinanceSources,
 ): AiAssistantContextSnapshot {
   const isAdmin = currentUser?.role === 'admin';
   const sortedTrips = sortTripsByNearestDeparture(state.trips);
@@ -255,7 +655,7 @@ export function buildAiAppContext(
       : state.bookings.filter((b) => b.userId === currentUser.id)
     : [];
 
-  return {
+  const base: AiAssistantContextSnapshot = {
     facilities: state.facilities,
     shipmentTrips: sortedTrips,
     currentUserBookings: visibleBookings,
@@ -266,6 +666,81 @@ export function buildAiAppContext(
       language: state.settings.language,
     },
   };
+
+  // Strictly role-gated: financial/POS/customer ops snapshot is ONLY sent for authenticated admins.
+  if (isAdmin && adminFinance) {
+    base.adminOps = {
+      invoices: adminFinance.invoices.slice(0, 120).map((inv) => ({
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        bookingId: inv.bookingId,
+        trackingCode: inv.trackingCode,
+        tripId: inv.tripId,
+        customerName: inv.customerName,
+        customerPhone: inv.customerPhone,
+        currency: inv.currency,
+        mmkFxRateSnapshot: inv.mmkFxRateSnapshot,
+        grandTotal: inv.grandTotal,
+        paidAmount: inv.paidAmount,
+        balanceDue: inv.balanceDue,
+        status: inv.status,
+        dueDate: inv.dueDate,
+        createdAt: inv.createdAt,
+      })),
+      payments: adminFinance.payments.slice(0, 80).map((p) => ({
+        id: p.id,
+        invoiceId: p.invoiceId,
+        invoiceNumber: p.invoiceNumber,
+        trackingCode: p.trackingCode,
+        customerName: p.customerName,
+        currency: p.currency,
+        amount: p.amount,
+        amountMmkSnapshot: p.amountMmkSnapshot,
+        method: p.method,
+        isRefund: p.isRefund,
+        referenceNumber: p.referenceNumber,
+        paidAt: p.paidAt,
+      })),
+      expenses: adminFinance.expenses.slice(0, 80).map((e) => ({
+        id: e.id,
+        category: e.category,
+        description: e.description,
+        amount: e.amount,
+        currency: e.currency,
+        amountMmkSnapshot: e.amountMmkSnapshot,
+        tripId: e.tripId,
+        tripCode: e.tripCode,
+        vendor: e.vendor,
+        incurredAt: e.incurredAt,
+      })),
+      shifts: adminFinance.shifts.slice(0, 20).map((s) => ({
+        id: s.id,
+        registerName: s.registerName,
+        currency: s.currency,
+        status: s.status,
+        openingFloat: s.openingFloat,
+        cashCollected: s.cashCollected,
+        transferCollected: s.transferCollected,
+        cardCollected: s.cardCollected,
+        walletCollected: s.walletCollected,
+        cashRefunds: s.cashRefunds,
+        pettyCashTotal: s.pettyCashTotal,
+        openedAt: s.openedAt,
+        expectedClosingCash: s.expectedClosingCash,
+        actualClosingCash: s.actualClosingCash,
+        variance: s.variance,
+      })),
+      customers: (adminFinance.users ?? state.users).slice(0, 100).map((u) => ({
+        id: u.id,
+        name: u.name,
+        phone: u.phone,
+        email: u.email,
+        role: u.role,
+      })),
+    };
+  }
+
+  return base;
 }
 
 export function trimAiHistory(
@@ -281,14 +756,58 @@ export function trimAiHistory(
     }));
 }
 
+const TOOL_LABELS: Record<string, string> = {
+  get_upcoming_trips: 'Upcoming Trips',
+  get_facility_info: 'Hub Info',
+  copy_warehouse_address: 'Hub Address',
+  estimate_shipping_cost: 'Cost Estimate',
+  prepare_booking_draft: 'Booking Draft',
+  track_my_packages: 'Package Tracker',
+  edit_my_booking_draft: 'Edit Booking',
+  update_preferences: 'Preferences',
+  navigate_to_tab: 'Navigation',
+  admin_get_ops_briefing: 'Ops Briefing',
+  admin_search_records: 'Record Search',
+  admin_update_package_status: 'Status Update',
+  admin_bulk_dispatch_trip: 'Bulk Dispatch',
+  admin_bulk_arrive_trip: 'Bulk Arrive',
+  admin_update_fx_rates: 'FX Rates',
+  admin_record_payment: 'POS Payment',
+  admin_log_expense: 'Expense Log',
+  admin_manage_cash_shift: 'Cash Shift',
+  admin_upsert_trip: 'Trip Setup',
+  admin_open_proxy_booking: 'Proxy Booking',
+  admin_navigate_section: 'Admin Nav',
+  admin_draft_customer_message: 'Customer Slip',
+};
+
+export function formatToolLabel(name: string): string {
+  return TOOL_LABELS[name] || name.replace(/^admin_/, '').replace(/_/g, ' ');
+}
+
 export function detectToolStatusLabel(message: string, lang: 'en' | 'my' = 'en'): string {
   const my = isBurmeseText(message) || lang === 'my';
   const q = message.toLowerCase();
-  if (/dispatch|bulk|depart|ပို့ထုတ်/.test(q)) {
+  if (/fx|exchange|rate|usd|thb|jpy|krw|sgd|eur|cny|ငွေလဲ|ဒေါ်လာ|ဘတ်/.test(q)) {
+    return my ? 'ငွေလဲနှုန်း အချက်အလက် ပြင်ဆင်နေပါသည်...' : 'Preparing exchange rate update...';
+  }
+  if (/briefing|summary|kpi|report|today|unpaid|a\/r|profit|revenue|overview|အစီရင်ခံ|အကျဉ်း|မပေးရသေး/.test(q)) {
+    return my ? 'လုပ်ငန်းအကျဉ်းချုပ် တွက်ချက်နေပါသည်...' : 'Analyzing live operations & finance...';
+  }
+  if (/pay|payment|invoice|receipt|refund|transfer|ငွေပေး|ဘောင်ချာ/.test(q)) {
+    return my ? 'ငွေပေးချေမှု အချက်အလက် စစ်ဆေးနေပါသည်...' : 'Checking invoice & payment details...';
+  }
+  if (/expense|cost log|fuel|customs|linehaul|အသုံးစရိတ်|ကုန်ကျစရိတ်/.test(q)) {
+    return my ? 'အသုံးစရိတ် မှတ်တမ်း ပြင်ဆင်နေပါသည်...' : 'Preparing expense entry...';
+  }
+  if (/shift|drawer|register|open shift|close shift|ငွေသိမ်း|ဆိုင်း/.test(q)) {
+    return my ? 'Cash Shift အခြေအနေ စစ်ဆေးနေပါသည်...' : 'Checking cash drawer shift...';
+  }
+  if (/dispatch|bulk|depart|arrive|ပို့ထုတ်|ရောက်ရှိ/.test(q)) {
     return my ? 'လေယာဉ်ခရီးစဉ် အချက်အလက် စစ်ဆေးနေပါသည်...' : 'Checking trip dispatch queue...';
   }
-  if (/track|my package|where is|parcel status|ပါဆယ်.*လမ်းကြောင်း|ခြေရာခံ/.test(q)) {
-    return my ? 'သင့်ပါဆယ်များကို ရှာဖွေနေပါသည်...' : 'Looking up your packages...';
+  if (/track|my package|where is|parcel status|search|find|ပါဆယ်.*လမ်းကြောင်း|ခြေရာခံ|ရှာ/.test(q)) {
+    return my ? 'ပါဆယ်နှင့် မှတ်တမ်းများ ရှာဖွေနေပါသည်...' : 'Searching packages & records...';
   }
   if (/cost|price|rate|estimate|fee|how much|kg|ဈေးနှုန်း|တွက်ပေး|ဘယ်လောက်/.test(q)) {
     return my ? 'ပို့ဆောင်ခ တွက်ချက်နေပါသည်...' : 'Checking rates & thinking...';
@@ -319,11 +838,6 @@ function logDevAiEvent(details: {
   }
 }
 
-/**
- * Always sends conversation turns directly to the real Gemini-powered `/api/chat`
- * backend. Never substitutes simulated responses or dumps upcoming trips on failure —
- * surfaces a clear, honest error message instead.
- */
 export async function sendAiAssistantMessage(
   payload: AiChatRequest,
 ): Promise<AiChatResponse> {

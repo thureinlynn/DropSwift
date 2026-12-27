@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
+  Bell,
   Building2,
   Check,
   CheckCircle2,
@@ -15,6 +17,7 @@ import {
   PackageCheck,
   PlaneTakeoff,
   Plus,
+  RefreshCw,
   Scale,
   Send,
   ShieldCheck,
@@ -34,6 +37,7 @@ import { AdminOverviewPanel } from './AdminOverviewPanel';
 import { AiAssistantDrawer } from './AiAssistantDrawer';
 import { AdminPosFinanceView } from './admin/AdminPosFinanceView';
 import { AdminProxyBookingModal } from './admin/AdminProxyBookingModal';
+import { AdminNotificationBell } from './admin/AdminNotificationBell';
 import { FirestoreRulesSyncBanner } from './admin/FirestoreRulesSyncBanner';
 import type {
   CurrencyCode,
@@ -279,6 +283,8 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     bulkArriveTrip,
     updateUserRole,
     seedInitialCatalog,
+    updateFxRate,
+    updateAllFxRates,
   } = useApp();
   const { t, tripStatusLabel, packageStatusLabel } = useI18n();
 
@@ -303,6 +309,89 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
   // Admin actions state
   const [accountError, setAccountError] = useState<string | null>(null);
   const [seedingCatalog, setSeedingCatalog] = useState(false);
+
+  // Per-login FX check alert & highlight
+  const [fxAlertDismissed, setFxAlertDismissed] = useState<boolean>(() => {
+    try {
+      return Boolean(
+        currentUser?.id &&
+          window.sessionStorage.getItem(`dropswift_fx_check_${currentUser.id}`) === '1',
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [fxHighlighted, setFxHighlighted] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    try {
+      setFxAlertDismissed(
+        window.sessionStorage.getItem(`dropswift_fx_check_${currentUser.id}`) === '1',
+      );
+    } catch {
+      setFxAlertDismissed(false);
+    }
+  }, [currentUser?.id]);
+
+  // Live quick booking notification popup
+  const [liveBookingNotice, setLiveBookingNotice] = useState<PackageBooking | null>(null);
+  const seenBookingIdsRef = useRef<Set<string> | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      seenBookingIdsRef.current = null;
+      return;
+    }
+    if (seenBookingIdsRef.current === null) {
+      if (state.bookings.length > 0) {
+        seenBookingIdsRef.current = new Set(state.bookings.map((b) => b.id));
+      }
+      return;
+    }
+    const seen = seenBookingIdsRef.current;
+    const newcomers = state.bookings.filter((b) => !seen.has(b.id));
+    if (newcomers.length > 0) {
+      for (const b of newcomers) seen.add(b.id);
+      const newest = newcomers.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      )[0];
+      setLiveBookingNotice(newest);
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = window.setTimeout(() => {
+        setLiveBookingNotice(null);
+      }, 10000);
+    }
+  }, [currentUser, state.bookings]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  const dismissFxAlert = () => {
+    setFxAlertDismissed(true);
+    if (!currentUser?.id) return;
+    try {
+      window.sessionStorage.setItem(`dropswift_fx_check_${currentUser.id}`, '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleJumpToFxRates = () => {
+    setActiveTab('overview');
+    setFxHighlighted(true);
+    window.setTimeout(() => {
+      const el = document.getElementById('admin-exchange-rates');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+    window.setTimeout(() => setFxHighlighted(false), 2600);
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -585,6 +674,16 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-2.5">
+            <AdminNotificationBell
+              adminId={currentUser.id}
+              bookings={state.bookings}
+              facilitiesById={facilitiesById}
+              onSelectBooking={(trackingCode) => {
+                setBookingStatusFilter('all');
+                setBookingSearch(trackingCode);
+                setActiveTab('bookings');
+              }}
+            />
             <Avatar
               name={currentUser.name}
               seed={currentUser.avatarSeed}
@@ -598,6 +697,49 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           </div>
         </header>
 
+        {/* Per-Login Exchange Rate Reminder Alert */}
+        {!fxAlertDismissed && (
+          <div
+            role="alert"
+            data-testid="admin-fx-login-alert"
+            className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/95 px-4 py-3 text-xs text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/40 dark:text-amber-100 lg:mx-6"
+          >
+            <div className="flex min-w-0 items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-bold">
+                  Daily Exchange Rate Check
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90 dark:text-amber-100/85">
+                  Please confirm today&apos;s currency rates before quoting or confirming bookings
+                  {' '}
+                  <span className="font-mono font-semibold">
+                    (1 USD = {state.settings.customFxToMmk.USD.toLocaleString('en-US')} MMK · 1 THB = {state.settings.customFxToMmk.THB.toLocaleString('en-US')} MMK · 1 JPY = {state.settings.customFxToMmk.JPY.toLocaleString('en-US')} MMK)
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
+              <button
+                type="button"
+                onClick={handleJumpToFxRates}
+                className="pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#0B3C5D] px-3 text-xs font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Review &amp; Update Rates
+              </button>
+              <button
+                type="button"
+                onClick={dismissFxAlert}
+                className="pressable inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-amber-400/70 bg-white px-3 text-xs font-bold text-amber-950 hover:bg-amber-100/70 dark:border-amber-400/35 dark:bg-[#0D2134] dark:text-amber-200 dark:hover:bg-amber-950/60"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                Rates OK
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Toast */}
         {toastMessage && (
           <div
@@ -605,6 +747,59 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
             className="mx-4 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/50 dark:text-emerald-200 lg:mx-6"
           >
             {toastMessage}
+          </div>
+        )}
+
+        {/* Quick Live Booking Notification Box */}
+        {liveBookingNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="admin-live-booking-toast"
+            className="animate-card-in fixed top-16 right-3 z-40 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-[#0A7EA4]/35 bg-white p-3.5 shadow-[0_14px_34px_rgba(11,60,93,0.22)] dark:border-sky-300/25 dark:bg-[#0D2134] lg:top-20 lg:right-6"
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F26430]/12 text-[#F26430] dark:bg-orange-400/15 dark:text-[#FF8C3B]">
+                  <Bell className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#F26430] dark:text-[#FF8C3B]">
+                    New Booking Received
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-xs font-extrabold text-[#0B3C5D] dark:text-white">
+                    {liveBookingNotice.trackingCode}
+                  </p>
+                  <p className="truncate text-xs text-slate-600 dark:text-slate-300">
+                    {liveBookingNotice.recipientName} · {liveBookingNotice.items.length}{' '}
+                    {liveBookingNotice.items.length === 1 ? 'item' : 'items'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss new booking notification"
+                onClick={() => setLiveBookingNotice(null)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-2.5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const code = liveBookingNotice.trackingCode;
+                  setLiveBookingNotice(null);
+                  setBookingStatusFilter('all');
+                  setBookingSearch(code);
+                  setActiveTab('bookings');
+                }}
+                className="pressable inline-flex min-h-[32px] items-center rounded-lg bg-[#0B3C5D] px-3 text-xs font-bold text-white hover:bg-[#072942] dark:bg-[#0A7EA4]"
+              >
+                View Booking
+              </button>
+            </div>
           </div>
         )}
 
@@ -636,6 +831,12 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
               onBulkArrive={handleBulkArrive}
               onNavigateTab={(tab) => setActiveTab(tab)}
               onOpenBookingsFilter={handleOpenBookingsFilter}
+              fxRates={state.settings.customFxToMmk}
+              onSaveFxRate={updateFxRate}
+              onSaveAllFxRates={updateAllFxRates}
+              fxHighlighted={fxHighlighted}
+              onRatesConfirmed={dismissFxAlert}
+              onToast={showToast}
             />
           )}
 
@@ -1748,10 +1949,22 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
             setActiveTab('overview');
           }
         }}
+        onAdminNavigateSection={(section, search) => {
+          setActiveTab(section);
+          if (section === 'bookings' && search !== undefined) {
+            setBookingStatusFilter('all');
+            setBookingSearch(search);
+          }
+        }}
+        onOpenProxyBooking={(tripId) => {
+          setProxyBookingModal(tripId ? { preselectedTripId: tripId } : {});
+        }}
         onViewPackage={(trackingCode) => {
+          setBookingStatusFilter('all');
           setBookingSearch(trackingCode);
           setActiveTab('bookings');
         }}
+        onAdminToast={showToast}
       />
     </div>
   );

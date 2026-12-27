@@ -91,12 +91,12 @@ export function ReceiptPrintModal({
   return (
     <ModalPortal>
       <div
-        className="animate-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 backdrop-blur-[2px] dark:bg-black/75 sm:items-center sm:p-4"
+        className="animate-backdrop-in fixed inset-0 z-50 flex items-start justify-center bg-slate-900/60 px-2 pt-[max(1rem,env(safe-area-inset-top))] pb-[20dvh] backdrop-blur-[2px] dark:bg-black/75 sm:items-center sm:p-4 sm:pb-6"
         role="dialog"
         aria-modal="true"
         aria-label={`Invoice ${invoice.invoiceNumber}`}
       >
-        <div className="animate-sheet-up flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-slate-100 shadow-2xl dark:border-sky-300/15 dark:bg-[#071521] sm:rounded-2xl">
+        <div className="animate-sheet-up flex max-h-[80dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-2xl dark:border-sky-300/15 dark:bg-[#071521]">
           {/* Toolbar */}
           <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3 dark:border-sky-300/15 dark:bg-[#0D2134]">
             <div className="flex items-center gap-2">
