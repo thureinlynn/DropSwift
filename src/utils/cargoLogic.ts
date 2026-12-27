@@ -620,7 +620,7 @@ export function generateRandomAvatarSeed(salt?: string): string {
 }
 
 export function getDiceBearAvatarUrl(seed: string): string {
-  return `https://api.dicebear.com/11.x/lorelei/svg?seed=${encodeURIComponent(seed || 'DropSwift')}`;
+  return `https://api.dicebear.com/11.x/miniavs/svg?seed=${encodeURIComponent(seed || 'DropSwift')}`;
 }
 
 export function formatShortDate(iso: string): string {

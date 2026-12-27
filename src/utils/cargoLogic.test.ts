@@ -94,14 +94,18 @@ test('filterActiveUpcomingTrips removes trips whose departureDate has passed or 
   );
 });
 
-test('generateRandomAvatarSeed and getDiceBearAvatarUrl produce valid Lorelei 11.x URLs', () => {
+test('generateRandomAvatarSeed and getDiceBearAvatarUrl produce valid Miniavs 11.x URLs', () => {
   const s1 = generateRandomAvatarSeed('Alice');
   const s2 = generateRandomAvatarSeed('Alice');
   assert.ok(s1.length >= 6);
   assert.notEqual(s1, s2);
   assert.equal(
     getDiceBearAvatarUrl('Alice'),
-    'https://api.dicebear.com/11.x/lorelei/svg?seed=Alice',
+    'https://api.dicebear.com/11.x/miniavs/svg?seed=Alice',
+  );
+  assert.equal(
+    getDiceBearAvatarUrl('Felix'),
+    'https://api.dicebear.com/11.x/miniavs/svg?seed=Felix',
   );
 });
 
