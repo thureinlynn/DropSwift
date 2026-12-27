@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { getDeterministicAvatarIndex, getDiceBearAvatarUrl } from '../utils/cargoLogic';
+import { useEffect, useMemo, useState } from 'react';
+import { getDeterministicAvatarIndex } from '../utils/cargoLogic';
+import { getLocalMiniavsDataUri, sanitizeExternalAvatarUrl } from '../utils/localAvatar';
 
 export const AVATAR_PRESETS = [
   { label: 'Ocean Express', bg: '#0B3C5D', accent: '#0E9CC4', fg: '#FFFFFF' },
@@ -73,20 +74,6 @@ export function AvatarPatternSVG({
   );
 }
 
-function sanitizeAvatarUrl(raw?: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return trimmed;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' ? parsed.toString() : '';
-  } catch {
-    return '';
-  }
-}
-
 export function Avatar({
   name,
   seed,
@@ -95,8 +82,9 @@ export function Avatar({
   size = 44,
   className = '',
 }: AvatarProps) {
-  const cleanAvatarUrl = sanitizeAvatarUrl(avatarUrl);
-  const diceBearSrc = getDiceBearAvatarUrl(seed || name || 'DropSwift');
+  const cleanAvatarUrl = sanitizeExternalAvatarUrl(avatarUrl);
+  const avatarSeed = seed || name || 'DropSwift';
+  const localMiniavsSrc = useMemo(() => getLocalMiniavsDataUri(avatarSeed), [avatarSeed]);
   const [primaryFailed, setPrimaryFailed] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
 
@@ -106,10 +94,10 @@ export function Avatar({
 
   useEffect(() => {
     setFallbackFailed(false);
-  }, [diceBearSrc]);
+  }, [localMiniavsSrc]);
 
   const usePrimaryPhoto = Boolean(cleanAvatarUrl) && !primaryFailed;
-  const activeSrc = usePrimaryPhoto ? cleanAvatarUrl : !fallbackFailed ? diceBearSrc : '';
+  const activeSrc = usePrimaryPhoto ? cleanAvatarUrl : !fallbackFailed ? localMiniavsSrc : '';
   const dimensionStyle = { width: size, height: size };
 
   if (activeSrc) {
@@ -123,9 +111,9 @@ export function Avatar({
           alt={`${name} avatar`}
           width={size}
           height={size}
-          loading="lazy"
+          loading={usePrimaryPhoto ? 'lazy' : 'eager'}
           decoding="async"
-          referrerPolicy="no-referrer"
+          referrerPolicy={usePrimaryPhoto ? 'no-referrer' : undefined}
           onError={() => {
             if (usePrimaryPhoto) {
               setPrimaryFailed(true);

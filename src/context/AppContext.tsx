@@ -489,6 +489,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           email: fbUser.email || '',
           displayName: fbUser.displayName,
           phoneNumber: fbUser.phoneNumber,
+          photoURL: fbUser.photoURL,
           emailVerified: fbUser.emailVerified,
           provider,
         });
@@ -713,6 +714,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         email: cred.user.email || '',
         displayName: cred.user.displayName,
         phoneNumber: cred.user.phoneNumber,
+        photoURL: cred.user.photoURL,
         emailVerified: cred.user.emailVerified,
         provider: 'google',
       });
@@ -749,6 +751,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         email: refreshed.email || '',
         displayName: refreshed.displayName,
         phoneNumber: refreshed.phoneNumber,
+        photoURL: refreshed.photoURL,
         emailVerified: refreshed.emailVerified,
         provider,
       });

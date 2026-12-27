@@ -336,11 +336,26 @@ export async function isUidAdminInFirestore(uid: string): Promise<boolean> {
 
 const inFlightProfileRequests = new Map<string, Promise<UserAccount>>();
 
+function sanitizePhotoUrlForFirestore(raw?: string | null): string | undefined {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed.length > 600) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    const normalized = parsed.toString();
+    return parsed.protocol === 'https:' && normalized.length <= 600
+      ? normalized
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function fetchOrCreateUserProfile(params: {
   uid: string;
   email: string;
   displayName?: string | null;
   phoneNumber?: string | null;
+  photoURL?: string | null;
   emailVerified: boolean;
   provider: 'google' | 'email';
 }): Promise<UserAccount> {
@@ -351,6 +366,7 @@ export async function fetchOrCreateUserProfile(params: {
   const task = (async (): Promise<UserAccount> => {
     const email = params.email.trim().toLowerCase();
     const isBootstrap = params.emailVerified && isBootstrapAdminEmail(email);
+    const cleanPhotoUrl = sanitizePhotoUrlForFirestore(params.photoURL);
 
     const userRef = doc(db, 'users', uid);
     let snap;
@@ -366,14 +382,22 @@ export async function fetchOrCreateUserProfile(params: {
       const effectiveRole: UserRole =
         isBootstrap || adminDocExists ? 'admin' : 'user';
 
+      const pendingUpdates: Record<string, unknown> = {};
       if (isBootstrap && existing.role !== 'admin') {
+        pendingUpdates.role = 'admin';
+      }
+      if (cleanPhotoUrl && !existing.avatarUrl) {
+        pendingUpdates.avatarUrl = cleanPhotoUrl;
+      }
+
+      if (Object.keys(pendingUpdates).length > 0) {
         try {
           await updateDoc(userRef, {
-            role: 'admin',
+            ...pendingUpdates,
             updatedAt: serverTimestamp(),
           });
         } catch (error) {
-          console.warn('Could not promote bootstrap admin user doc:', error);
+          console.warn('Could not sync user profile updates:', error);
         }
       }
 
@@ -389,7 +413,13 @@ export async function fetchOrCreateUserProfile(params: {
           console.warn('Could not auto-create bootstrap admin doc:', error);
         }
       }
-      return { ...existing, role: effectiveRole };
+      return {
+        ...existing,
+        role: effectiveRole,
+        ...(existing.avatarUrl || cleanPhotoUrl
+          ? { avatarUrl: existing.avatarUrl || cleanPhotoUrl }
+          : {}),
+      };
     }
 
     const fallbackName =
@@ -408,6 +438,7 @@ export async function fetchOrCreateUserProfile(params: {
       city: 'Yangon',
       role,
       authProvider: params.provider,
+      ...(cleanPhotoUrl ? { avatarUrl: cleanPhotoUrl } : {}),
       avatarSeed,
       avatarPresetIndex: getDeterministicAvatarIndex(avatarSeed),
       createdAt: new Date().toISOString(),
@@ -423,6 +454,7 @@ export async function fetchOrCreateUserProfile(params: {
       city: newUserLocal.city,
       role: newUserLocal.role,
       authProvider: newUserLocal.authProvider,
+      avatarUrl: newUserLocal.avatarUrl,
       avatarSeed: newUserLocal.avatarSeed,
       avatarPresetIndex: newUserLocal.avatarPresetIndex,
       createdAt: serverTimestamp(),
