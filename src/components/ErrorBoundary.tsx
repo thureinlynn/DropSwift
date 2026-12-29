@@ -17,6 +17,12 @@ export class ErrorBoundary extends React.Component<
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     let message = error.message || 'An unexpected error occurred.';
+    if (/Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk \d+ failed|error loading dynamically imported module/i.test(message)) {
+      return {
+        hasError: true,
+        message: 'A module failed to load because the connection interrupted or the app was updated. Please reload to continue.',
+      };
+    }
     try {
       const parsed = JSON.parse(message) as { error?: string; path?: string };
       if (parsed && typeof parsed.error === 'string') {

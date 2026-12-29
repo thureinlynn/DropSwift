@@ -31,6 +31,7 @@ import type {
   Invoice,
   InvoiceLineItem,
   InvoiceStatus,
+  LoyaltyConfig,
   PackageBooking,
   PackageItem,
   PaymentMethod,
@@ -40,6 +41,7 @@ import type {
   VolumetricDimensions,
 } from '../types/domain';
 import { convertToMmk } from '../utils/currency';
+import { calculateNextBookingPointsAward, normalizeLoyaltyConfig } from '../utils/loyalty';
 import {
   addMoney,
   computeInvoiceTotals,
@@ -626,9 +628,17 @@ export async function createAdminProxyBookingTransaction(
         mmkFxRateSnapshot: finalBooking.mmkFxRateSnapshot,
         items: finalBooking.items.slice(0, 50) as unknown as PackageItem[],
         subtotal: finalBooking.subtotal,
+        subtotalAmount: finalBooking.subtotalAmount ?? finalBooking.subtotal,
         handlingFee: finalBooking.handlingFee,
+        tierDiscountPercent: finalBooking.tierDiscountPercent ?? 0,
+        tierDiscountAmount: finalBooking.tierDiscountAmount ?? 0,
+        promoCodeUsed: finalBooking.promoCodeUsed,
+        promoDiscountAmount: finalBooking.promoDiscountAmount ?? 0,
+        finalTotalAmount: finalBooking.finalTotalAmount ?? finalBooking.totalAmount,
         totalAmount: finalBooking.totalAmount,
         totalMmkSnapshot: finalBooking.totalMmkSnapshot,
+        pointsEarned: 0,
+        pointsAwarded: false,
         pricingConfirmed: Boolean(finalBooking.pricingConfirmed),
         confirmedWeightKg: finalBooking.confirmedWeightKg,
         confirmedAt: finalBooking.confirmedAt?.slice(0, 40),
@@ -1195,7 +1205,7 @@ export async function updateBookingPosStageTransaction(params: {
   note?: string;
   confirmedWeightKg?: number;
   actorNameOverride?: string;
-}): Promise<void> {
+}): Promise<{ awardedPoints: number }> {
   const actor = requireActor();
   const actorName = (params.actorNameOverride || actor.name).trim().slice(0, 120);
   const bookingId = sanitizeId(params.booking.id);
@@ -1214,11 +1224,47 @@ export async function updateBookingPosStageTransaction(params: {
     cancelled: 'Cancelled',
   };
 
+  let awardedPoints = 0;
+
   try {
     await runTransaction(db, async (tx) => {
       const ref = doc(db, 'bookings', bookingId);
+      const isDeliveredStage = params.stage === 'delivered';
+      const isEligibleCustomer =
+        isDeliveredStage &&
+        Boolean(params.booking.userId) &&
+        !params.booking.isWalkInCustomer &&
+        !params.booking.userId.startsWith('walkin') &&
+        !params.booking.userId.startsWith('walk-in');
+      const userRef = isEligibleCustomer
+        ? doc(db, 'users', sanitizeId(params.booking.userId))
+        : null;
+      const settingsRef = isDeliveredStage ? doc(db, 'settings', 'global') : null;
+
+      // ALL reads first
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error('Booking not found.');
+      const userSnap = userRef ? await tx.get(userRef) : null;
+      const settingsSnap = settingsRef ? await tx.get(settingsRef) : null;
+
+      const liveBookingData = snap.data() as Record<string, unknown>;
+      const livePointsAwarded = liveBookingData.pointsAwarded === true;
+      const liveConfig =
+        settingsSnap?.exists() && settingsSnap.data()?.loyaltyConfig
+          ? normalizeLoyaltyConfig(settingsSnap.data().loyaltyConfig as Partial<LoyaltyConfig>)
+          : normalizeLoyaltyConfig();
+
+      awardedPoints =
+        isDeliveredStage && !livePointsAwarded && userSnap?.exists()
+          ? calculateNextBookingPointsAward(
+              {
+                userId: params.booking.userId,
+                pointsAwarded: livePointsAwarded,
+                isWalkInCustomer: params.booking.isWalkInCustomer,
+              },
+              liveConfig,
+            )
+          : 0;
 
       const nextEvent = {
         status: nextStatus,
@@ -1233,21 +1279,46 @@ export async function updateBookingPosStageTransaction(params: {
           ? params.booking.pricingConfirmed
           : true;
 
-      tx.update(
-        ref,
-        stripUndefined({
-          status: nextStatus,
-          intakeStage: params.stage,
-          pricingConfirmed,
-          ...(params.confirmedWeightKg !== undefined
-            ? { confirmedWeightKg: params.confirmedWeightKg }
-            : {}),
-          confirmedAt: params.booking.confirmedAt || (pricingConfirmed ? nowIso : undefined),
-          confirmedBy: params.booking.confirmedBy || (pricingConfirmed ? actorName : undefined),
-          timeline,
+      const bookingUpdatePatch: Record<string, unknown> = {
+        status: nextStatus,
+        intakeStage: params.stage,
+        pricingConfirmed,
+        ...(params.confirmedWeightKg !== undefined
+          ? { confirmedWeightKg: params.confirmedWeightKg }
+          : {}),
+        confirmedAt: params.booking.confirmedAt || (pricingConfirmed ? nowIso : undefined),
+        confirmedBy: params.booking.confirmedBy || (pricingConfirmed ? actorName : undefined),
+        timeline,
+        updatedAt: serverTimestamp(),
+      };
+
+      if (awardedPoints > 0 && userRef && userSnap?.exists()) {
+        const currentPts = Math.max(0, Math.floor(Number(userSnap.data().points) || 0));
+        bookingUpdatePatch.pointsAwarded = true;
+        bookingUpdatePatch.pointsEarned = awardedPoints;
+
+        tx.update(userRef, {
+          points: currentPts + awardedPoints,
           updatedAt: serverTimestamp(),
-        }),
-      );
+        });
+
+        const txId = makeUniqueId('ptx');
+        tx.set(
+          doc(db, 'pointTransactions', txId),
+          stripUndefined({
+            id: txId,
+            userId: sanitizeId(params.booking.userId),
+            bookingId,
+            trackingCode: params.booking.trackingCode,
+            points: awardedPoints,
+            reason: `Shipment delivered (${params.booking.trackingCode}) · POS completed by ${actorName}`,
+            type: 'earned',
+            createdAt: serverTimestamp(),
+          }),
+        );
+      }
+
+      tx.update(ref, stripUndefined(bookingUpdatePatch));
 
       const auditId = makeUniqueId('aud');
       tx.set(
@@ -1260,13 +1331,14 @@ export async function updateBookingPosStageTransaction(params: {
           entityLabel: params.booking.trackingCode,
           actorAdminId: actor.uid,
           actorAdminName: actorName,
-          summary: `Moved ${params.booking.trackingCode} to ${stageLabelMap[params.stage]}${params.confirmedWeightKg ? ` (${params.confirmedWeightKg} kg)` : ''}.`,
+          summary: `Moved ${params.booking.trackingCode} to ${stageLabelMap[params.stage]}${params.confirmedWeightKg ? ` (${params.confirmedWeightKg} kg)` : ''}${awardedPoints > 0 ? ` (+${awardedPoints} pts)` : ''}.`,
         }),
       );
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `bookings/${bookingId}`);
   }
+  return { awardedPoints };
 }
 
 export async function openCashShiftTransaction(params: {

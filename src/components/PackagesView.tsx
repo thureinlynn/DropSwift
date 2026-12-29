@@ -431,6 +431,36 @@ export function PackagesView({
                     )}
                   </div>
 
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                      <span>{t('subtotalLabel')} ({selectedBooking.currency})</span>
+                      <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        {formatMoney(selectedBooking.subtotalAmount ?? selectedBooking.subtotal, selectedBooking.currency)}
+                      </span>
+                    </div>
+                    {(selectedBooking.tierDiscountAmount ?? 0) > 0 && (
+                      <div className="flex items-center justify-between text-[#0A7EA4] dark:text-sky-300">
+                        <span>
+                          {t('tierDiscountLine', {
+                            tier: 'Member',
+                            percent: selectedBooking.tierDiscountPercent ?? 0,
+                          })}
+                        </span>
+                        <span className="font-mono font-bold tabular-nums">
+                          -{formatMoney(selectedBooking.tierDiscountAmount ?? 0, selectedBooking.currency)}
+                        </span>
+                      </div>
+                    )}
+                    {selectedBooking.promoCodeUsed && (selectedBooking.promoDiscountAmount ?? 0) > 0 && (
+                      <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-300">
+                        <span>{t('promoDiscountLine', { code: selectedBooking.promoCodeUsed })}</span>
+                        <span className="font-mono font-bold tabular-nums">
+                          -{formatMoney(selectedBooking.promoDiscountAmount ?? 0, selectedBooking.currency)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex items-baseline justify-between pt-1">
                     <span className="font-bold text-[#0B3C5D] dark:text-slate-100">
                       {t('confirmedDueLabel')} ({selectedBooking.currency})
@@ -446,17 +476,54 @@ export function PackagesView({
                       )}
                     </div>
                   </div>
+
+                  {selectedBooking.pointsAwarded && (selectedBooking.pointsEarned ?? 0) > 0 && (
+                    <div className="flex items-center justify-between rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 dark:border-emerald-700/40 dark:bg-emerald-950/35 dark:text-emerald-200">
+                      <span>{t('pointsEarnedLabel')}</span>
+                      <span className="font-mono tabular-nums">
+                        +{selectedBooking.pointsEarned} {t('loyaltyPointsUnit')}
+                      </span>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/75 p-3 text-xs dark:border-amber-500/25 dark:bg-amber-950/30">
-                  <Scale className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
-                  <div>
-                    <p className="font-bold text-amber-900 dark:text-amber-200">
-                      {t('awaitingWeightPriceTitle')}
-                    </p>
-                    <p className="mt-0.5 leading-relaxed text-amber-900/85 dark:text-amber-100/85">
-                      {t('awaitingWeightPriceBody')}
-                    </p>
+                <div className="mt-3 space-y-2.5">
+                  {((selectedBooking.tierDiscountAmount ?? 0) > 0 || selectedBooking.promoCodeUsed) && (
+                    <div className="space-y-1 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2.5 text-xs dark:border-sky-300/15 dark:bg-[#091A2A]">
+                      {(selectedBooking.tierDiscountAmount ?? 0) > 0 && (
+                        <div className="flex items-center justify-between text-[#0A7EA4] dark:text-sky-300">
+                          <span>
+                            {t('tierDiscountLine', {
+                              tier: 'Member',
+                              percent: selectedBooking.tierDiscountPercent ?? 0,
+                            })}
+                          </span>
+                          <span className="font-mono font-bold tabular-nums">
+                            -{formatMoney(selectedBooking.tierDiscountAmount ?? 0, selectedBooking.currency)}
+                          </span>
+                        </div>
+                      )}
+                      {selectedBooking.promoCodeUsed && (
+                        <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-300">
+                          <span>{t('promoDiscountLine', { code: selectedBooking.promoCodeUsed })}</span>
+                          <span className="font-mono font-bold tabular-nums">
+                            -{formatMoney(selectedBooking.promoDiscountAmount ?? 0, selectedBooking.currency)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/75 p-3 text-xs dark:border-amber-500/25 dark:bg-amber-950/30">
+                    <Scale className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                    <div>
+                      <p className="font-bold text-amber-900 dark:text-amber-200">
+                        {t('awaitingWeightPriceTitle')}
+                      </p>
+                      <p className="mt-0.5 leading-relaxed text-amber-900/85 dark:text-amber-100/85">
+                        {t('awaitingWeightPriceBody')}
+                      </p>
+                    </div>
                   </div>
                 </div>
               )}

@@ -362,7 +362,12 @@ export function performBulkArrive(
 export interface StatusPricingConfirmation {
   items?: PackageItem[];
   subtotal?: number;
+  subtotalAmount?: number;
   handlingFee?: number;
+  tierDiscountPercent?: number;
+  tierDiscountAmount?: number;
+  promoDiscountAmount?: number;
+  finalTotalAmount?: number;
   totalAmount?: number;
   totalMmkSnapshot?: number;
   pricingConfirmed?: boolean;
@@ -396,7 +401,26 @@ export function updateBookingStatusWithTimeline(
     status: newStatus,
     ...(pricingConfirmation?.items ? { items: pricingConfirmation.items } : {}),
     ...(pricingConfirmation?.subtotal !== undefined ? { subtotal: pricingConfirmation.subtotal } : {}),
+    ...(pricingConfirmation?.subtotalAmount !== undefined
+      ? { subtotalAmount: pricingConfirmation.subtotalAmount }
+      : pricingConfirmation?.subtotal !== undefined
+        ? { subtotalAmount: pricingConfirmation.subtotal }
+        : {}),
     ...(pricingConfirmation?.handlingFee !== undefined ? { handlingFee: pricingConfirmation.handlingFee } : {}),
+    ...(pricingConfirmation?.tierDiscountPercent !== undefined
+      ? { tierDiscountPercent: pricingConfirmation.tierDiscountPercent }
+      : {}),
+    ...(pricingConfirmation?.tierDiscountAmount !== undefined
+      ? { tierDiscountAmount: pricingConfirmation.tierDiscountAmount }
+      : {}),
+    ...(pricingConfirmation?.promoDiscountAmount !== undefined
+      ? { promoDiscountAmount: pricingConfirmation.promoDiscountAmount }
+      : {}),
+    ...(pricingConfirmation?.finalTotalAmount !== undefined
+      ? { finalTotalAmount: pricingConfirmation.finalTotalAmount }
+      : pricingConfirmation?.totalAmount !== undefined
+        ? { finalTotalAmount: pricingConfirmation.totalAmount }
+        : {}),
     ...(pricingConfirmation?.totalAmount !== undefined ? { totalAmount: pricingConfirmation.totalAmount } : {}),
     ...(pricingConfirmation?.totalMmkSnapshot !== undefined
       ? { totalMmkSnapshot: pricingConfirmation.totalMmkSnapshot }

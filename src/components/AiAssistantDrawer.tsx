@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   Building2,
   Calculator,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   RotateCcw,
   Send,
   SlidersHorizontal,
+  Tag,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -126,6 +128,8 @@ export function AiAssistantDrawer({
     currentUser,
     state,
     facilitiesById,
+    promoCodes,
+    loyaltyConfig,
     invoices,
     payments,
     expenses,
@@ -210,10 +214,10 @@ export function AiAssistantDrawer({
       }
       return [
         'ထွက်မည့် ခရီးစဉ်များ',
+        'ကျွန်ုပ်၏ အမှတ်နှင့် ပရိုမိုများ',
         'Thailand 2kg ပို့ဆောင်ခ တွက်ပေးပါ',
         'ပါဆယ် ဘွတ်ကင်တင်မယ်',
         'ကျွန်ုပ်၏ ပါဆယ်ခြေရာခံမယ်',
-        'MMK နဲ့ ဈေးနှုန်းပြပါ',
       ];
     }
     if (variant === 'admin' && isAdmin) {
@@ -238,10 +242,10 @@ export function AiAssistantDrawer({
     }
     return [
       'Upcoming trips',
+      'My points & promos',
       'Estimate 2kg from Thailand',
       'Book a parcel',
       'Track my packages',
-      'Show prices in MMK',
     ];
   }, [activeShift, isAdmin, language, state.bookings, state.trips, variant]);
 
@@ -322,6 +326,7 @@ export function AiAssistantDrawer({
           isAdmin
             ? { invoices, payments, expenses, shifts, users: state.users }
             : undefined,
+          { promoCodes, loyaltyConfig },
         );
         const response = await sendAiAssistantMessage({
           message: text,
@@ -363,8 +368,10 @@ export function AiAssistantDrawer({
       isAuthenticated,
       isLoading,
       language,
+      loyaltyConfig,
       messages,
       payments,
+      promoCodes,
       shifts,
       state,
       userRole,
@@ -406,6 +413,7 @@ export function AiAssistantDrawer({
         recipientName: currentUser.name,
         recipientPhone: currentUser.phone,
         deliveryNotes: 'Created via DropSwift AI',
+        promoCode: card.promoCodeUsed,
         items: card.items.map((item) => ({
           id: item.id,
           rateCardItemId: item.rateCardItemId,
@@ -907,6 +915,7 @@ export function AiAssistantDrawer({
 
     if (card.type === 'estimate') {
       const pair = formatPricePair(card.totalAmount, card.currency, card.mmkFxRate, state.settings);
+      const hasDiscount = (card.tierDiscountAmount ?? 0) > 0 || (card.promoDiscountAmount ?? 0) > 0;
       return (
         <div
           key={card.id}
@@ -938,6 +947,33 @@ export function AiAssistantDrawer({
               </div>
             ))}
           </div>
+          {hasDiscount && (
+            <div className="space-y-1 border-t border-slate-100 bg-slate-50/70 px-3 py-2 text-[11px] dark:border-sky-300/10 dark:bg-[#10263B]">
+              {card.subtotalAmount !== undefined && (
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>Subtotal</span>
+                  <span className="font-mono tabular-nums">{formatMoney(card.subtotalAmount, card.currency)}</span>
+                </div>
+              )}
+              {(card.tierDiscountAmount ?? 0) > 0 && (
+                <div className="flex items-center justify-between font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span>Tier Discount (-{card.tierDiscountPercent ?? 0}%)</span>
+                  <span className="font-mono tabular-nums">-{formatMoney(card.tierDiscountAmount!, card.currency)}</span>
+                </div>
+              )}
+              {(card.promoDiscountAmount ?? 0) > 0 && card.promoCodeUsed && (
+                <div className="flex items-center justify-between font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span>Promo ({card.promoCodeUsed})</span>
+                  <span className="font-mono tabular-nums">-{formatMoney(card.promoDiscountAmount!, card.currency)}</span>
+                </div>
+              )}
+            </div>
+          )}
+          {card.promoFeedback && (
+            <p className="border-t border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800 dark:border-amber-700/40 dark:bg-amber-950/40 dark:text-amber-200">
+              {card.promoFeedback}
+            </p>
+          )}
           <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-sky-300/15 dark:bg-[#112A42]">
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
               Estimated Total
@@ -955,6 +991,7 @@ export function AiAssistantDrawer({
 
     if (card.type === 'booking_draft') {
       const pair = formatPricePair(card.totalAmount, card.currency, card.mmkFxRate, state.settings);
+      const hasDiscount = (card.tierDiscountAmount ?? 0) > 0 || (card.promoDiscountAmount ?? 0) > 0;
       const isBusy = busyCardId === card.id;
       const done = card.status !== 'pending';
       return (
@@ -983,6 +1020,33 @@ export function AiAssistantDrawer({
                 </div>
               ))}
             </div>
+            {hasDiscount && (
+              <div className="space-y-1 rounded-lg border border-emerald-200/70 bg-emerald-50/50 px-2.5 py-1.5 text-[11px] dark:border-emerald-700/35 dark:bg-emerald-950/25">
+                {card.subtotalAmount !== undefined && (
+                  <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                    <span>Subtotal</span>
+                    <span className="font-mono tabular-nums">{formatMoney(card.subtotalAmount, card.currency)}</span>
+                  </div>
+                )}
+                {(card.tierDiscountAmount ?? 0) > 0 && (
+                  <div className="flex items-center justify-between font-semibold text-emerald-700 dark:text-emerald-300">
+                    <span>Tier Discount (-{card.tierDiscountPercent ?? 0}%)</span>
+                    <span className="font-mono tabular-nums">-{formatMoney(card.tierDiscountAmount!, card.currency)}</span>
+                  </div>
+                )}
+                {(card.promoDiscountAmount ?? 0) > 0 && card.promoCodeUsed && (
+                  <div className="flex items-center justify-between font-semibold text-emerald-700 dark:text-emerald-300">
+                    <span>Promo ({card.promoCodeUsed})</span>
+                    <span className="font-mono tabular-nums">-{formatMoney(card.promoDiscountAmount!, card.currency)}</span>
+                  </div>
+                )}
+              </div>
+            )}
+            {card.promoFeedback && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:border-amber-700/40 dark:bg-amber-950/40 dark:text-amber-200">
+                {card.promoFeedback}
+              </p>
+            )}
             <div className="flex items-center justify-between gap-3 pt-0.5">
               <span className="text-[11px] font-semibold leading-snug text-slate-500 dark:text-slate-400">
                 Estimated Total
@@ -1034,6 +1098,100 @@ export function AiAssistantDrawer({
                   <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                   Edit in Form
                 </button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (card.type === 'loyalty_promo') {
+      return (
+        <div
+          key={card.id}
+          className="mt-2.5 overflow-hidden rounded-xl border border-[#1B365D]/20 bg-white dark:border-sky-300/20 dark:bg-[#0D2134]"
+        >
+          <div className="flex items-center justify-between bg-[#1B365D] px-3 py-2 text-white">
+            <span className="flex items-center gap-1.5 text-xs font-bold">
+              <Award className="h-3.5 w-3.5 text-[#FF8C3B]" aria-hidden="true" />
+              Loyalty &amp; Promo Codes
+            </span>
+            <span className="font-mono text-[11px] font-bold text-sky-200 tabular-nums">
+              {card.tier} · {card.discountPercent}% OFF
+            </span>
+          </div>
+
+          <div className="space-y-2.5 p-3 text-xs">
+            <div className="rounded-lg bg-slate-50 p-2.5 dark:bg-[#112A42]">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-mono text-base font-extrabold text-[#1B365D] tabular-nums dark:text-white">
+                  {card.points.toLocaleString('en-US')} pts
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+                  +{card.pointsPerDelivery} pts / delivered parcel
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                <div
+                  className="h-full rounded-full bg-[#F26430]"
+                  style={{ width: `${Math.max(4, Math.min(100, card.progressPercent))}%` }}
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                {card.nextTier
+                  ? `${card.pointsToNextTier} more pts to reach ${card.nextTier} Tier`
+                  : 'Maximum VIP tier unlocked'}
+              </p>
+            </div>
+
+            {card.checkedPromo && (
+              <div
+                className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                  card.checkedPromo.valid
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-700/40 dark:bg-emerald-950/40 dark:text-emerald-200'
+                    : 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-700/40 dark:bg-rose-950/40 dark:text-rose-200'
+                }`}
+              >
+                <p className="font-bold">
+                  {card.checkedPromo.valid ? 'Valid Promo: ' : 'Promo Check: '}
+                  <span className="font-mono">{card.checkedPromo.code}</span>
+                </p>
+                <p className="mt-0.5">
+                  {card.checkedPromo.valid
+                    ? `${card.checkedPromo.discountType === 'percentage' ? `${card.checkedPromo.value}% OFF` : `${card.checkedPromo.value?.toLocaleString('en-US')} MMK OFF`} · ${card.checkedPromo.facilityLabel || 'All hubs'}${card.checkedPromo.description ? ` — ${card.checkedPromo.description}` : ''}`
+                    : card.checkedPromo.reason}
+                </p>
+              </div>
+            )}
+
+            {card.activePromos.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <Tag className="h-3 w-3 text-[#0A7EA4]" aria-hidden="true" />
+                  Active Promo Codes ({card.activePromos.length})
+                </p>
+                {card.activePromos.map((p) => (
+                  <div
+                    key={p.code}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-sky-300/15 dark:bg-[#112A42]"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-extrabold text-[#1B365D] dark:text-sky-200">
+                        {p.code}{' '}
+                        <span className="font-sans text-[11px] font-bold text-[#F26430] dark:text-[#FF8C3B]">
+                          {p.discountType === 'percentage'
+                            ? `${p.value}% OFF`
+                            : `${p.value.toLocaleString('en-US')} MMK OFF`}
+                        </span>
+                      </p>
+                      <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                        {p.facilityLabel || 'All hubs'}
+                        {p.minOrderMmk ? ` · Min ${p.minOrderMmk.toLocaleString('en-US')} MMK` : ''}
+                      </p>
+                    </div>
+                    <CopyButton text={p.code} label="Copy" copiedLabel="Copied" />
+                  </div>
+                ))}
               </div>
             )}
           </div>

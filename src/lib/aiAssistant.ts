@@ -6,12 +6,16 @@ import type {
   ExpenseRecord,
   Facility,
   Invoice,
+  LoyaltyConfig,
+  LoyaltyTierName,
   PackageBooking,
   PackageItem,
   PackageStatus,
   PaymentMethod,
   PaymentRecord,
   PosIntakeStage,
+  PromoCode,
+  PromoDiscountType,
   RateCardItem,
   RegionCode,
   ShipmentTrip,
@@ -23,6 +27,11 @@ import {
   resolveEffectiveTripStatus,
   sortTripsByNearestDeparture,
 } from '../utils/cargoLogic';
+import {
+  computeUserTierStatus,
+  DEFAULT_LOYALTY_CONFIG,
+  normalizeLoyaltyConfig,
+} from '../utils/loyalty';
 
 export const AI_SESSION_STORAGE_KEY = 'dropswift_ai_chat_history_v1';
 export const AI_PENDING_DRAFT_KEY = 'dropswift_ai_pending_draft_v1';
@@ -36,6 +45,7 @@ export type AiAdminSectionTarget =
   | 'facilities'
   | 'trips'
   | 'bookings'
+  | 'rewards'
   | 'admins';
 
 export interface AiTripPreview {
@@ -78,6 +88,12 @@ export interface AiBookingDraftCard {
   currency: CurrencyCode;
   mmkFxRate: number;
   items: AiDraftItem[];
+  subtotalAmount?: number;
+  tierDiscountPercent?: number;
+  tierDiscountAmount?: number;
+  promoCodeUsed?: string;
+  promoDiscountAmount?: number;
+  promoFeedback?: string;
   totalAmount: number;
   totalMmk: number;
   status: 'pending' | 'confirmed' | 'opened_in_form' | 'cancelled';
@@ -94,8 +110,49 @@ export interface AiEstimateCard {
   currency: CurrencyCode;
   mmkFxRate: number;
   items: AiDraftItem[];
+  subtotalAmount?: number;
+  tierDiscountPercent?: number;
+  tierDiscountAmount?: number;
+  promoCodeUsed?: string;
+  promoDiscountAmount?: number;
+  promoFeedback?: string;
   totalAmount: number;
   totalMmk: number;
+}
+
+export interface AiLoyaltyPromoCard {
+  id: string;
+  type: 'loyalty_promo';
+  points: number;
+  tier: LoyaltyTierName;
+  discountPercent: number;
+  nextTier: LoyaltyTierName | null;
+  pointsToNextTier: number;
+  progressPercent: number;
+  pointsPerDelivery: number;
+  checkedPromo?: {
+    code: string;
+    valid: boolean;
+    reason?: string;
+    description?: string;
+    discountType?: PromoDiscountType;
+    value?: number;
+    facilityId?: string;
+    facilityLabel?: string;
+    minOrderMmk?: number;
+    expiresAt?: string;
+  };
+  activePromos: Array<{
+    code: string;
+    description: string;
+    discountType: PromoDiscountType;
+    value: number;
+    facilityId: string;
+    facilityLabel?: string;
+    minOrderMmk?: number;
+    expiresAt: string;
+    remainingUses: number | null;
+  }>;
 }
 
 export interface AiFacilityCard {
@@ -363,6 +420,7 @@ export type AiActionCard =
   | AiFacilityCard
   | AiEstimateCard
   | AiBookingDraftCard
+  | AiLoyaltyPromoCard
   | AiTrackingCard
   | AiEditBookingCard
   | AiPreferencesCard
@@ -492,6 +550,17 @@ export interface AiAdminOpsSnapshot {
   customers: AiAdminCustomerSummary[];
 }
 
+export interface AiLoyaltySnapshot {
+  points: number;
+  tier: LoyaltyTierName;
+  discountPercent: number;
+  nextTier: LoyaltyTierName | null;
+  pointsToNextTier: number;
+  progressPercent: number;
+  pointsPerDelivery: number;
+  tiers: LoyaltyConfig['tiers'];
+}
+
 export interface AiAssistantContextSnapshot {
   facilities: Facility[];
   shipmentTrips: ShipmentTrip[];
@@ -502,6 +571,8 @@ export interface AiAssistantContextSnapshot {
     fxToMmk: Record<string, number>;
     language: 'en' | 'my';
   };
+  loyalty?: AiLoyaltySnapshot;
+  promoCodes?: PromoCode[];
   adminOps?: AiAdminOpsSnapshot;
 }
 
@@ -646,6 +717,7 @@ export function buildAiAppContext(
   state: AppDataState,
   currentUser: UserAccount | null,
   adminFinance?: AdminFinanceSources,
+  loyaltyOpts?: { promoCodes?: PromoCode[]; loyaltyConfig?: LoyaltyConfig },
 ): AiAssistantContextSnapshot {
   const isAdmin = currentUser?.role === 'admin';
   const sortedTrips = sortTripsByNearestDeparture(state.trips);
@@ -654,6 +726,12 @@ export function buildAiAppContext(
       ? state.bookings
       : state.bookings.filter((b) => b.userId === currentUser.id)
     : [];
+
+  const resolvedLoyaltyConfig = normalizeLoyaltyConfig(
+    loyaltyOpts?.loyaltyConfig ?? state.settings.loyaltyConfig ?? DEFAULT_LOYALTY_CONFIG,
+  );
+  const tierStatus = computeUserTierStatus(currentUser?.points ?? 0, resolvedLoyaltyConfig);
+  const allPromos = loyaltyOpts?.promoCodes ?? state.promoCodes ?? [];
 
   const base: AiAssistantContextSnapshot = {
     facilities: state.facilities,
@@ -665,6 +743,19 @@ export function buildAiAppContext(
       fxToMmk: { ...state.settings.customFxToMmk, MMK: 1 },
       language: state.settings.language,
     },
+    loyalty: {
+      points: tierStatus.points,
+      tier: tierStatus.tier,
+      discountPercent: tierStatus.discountPercent,
+      nextTier: tierStatus.nextTier,
+      pointsToNextTier: tierStatus.pointsToNextTier,
+      progressPercent: tierStatus.progressPercent,
+      pointsPerDelivery: resolvedLoyaltyConfig.pointsPerDelivery,
+      tiers: resolvedLoyaltyConfig.tiers,
+    },
+    promoCodes: isAdmin
+      ? allPromos.slice(0, 60)
+      : allPromos.filter((p) => p.isActive).slice(0, 40),
   };
 
   // Strictly role-gated: financial/POS/customer ops snapshot is ONLY sent for authenticated admins.
@@ -762,6 +853,7 @@ const TOOL_LABELS: Record<string, string> = {
   copy_warehouse_address: 'Hub Address',
   estimate_shipping_cost: 'Cost Estimate',
   prepare_booking_draft: 'Booking Draft',
+  check_loyalty_and_promos: 'Loyalty & Promos',
   track_my_packages: 'Package Tracker',
   edit_my_booking_draft: 'Edit Booking',
   update_preferences: 'Preferences',
@@ -788,6 +880,9 @@ export function formatToolLabel(name: string): string {
 export function detectToolStatusLabel(message: string, lang: 'en' | 'my' = 'en'): string {
   const my = isBurmeseText(message) || lang === 'my';
   const q = message.toLowerCase();
+  if (/point|tier|loyalty|reward|silver|gold|vip|promo|coupon|voucher|discount|code|ပရိုမို|အမှတ်|လျှော့ဈေး|အဆင့်/.test(q)) {
+    return my ? 'Loyalty အမှတ်နှင့် ပရိုမိုကုဒ်များ စစ်ဆေးနေပါသည်...' : 'Checking loyalty tier & promo codes...';
+  }
   if (/fx|exchange|rate|usd|thb|jpy|krw|sgd|eur|cny|ငွေလဲ|ဒေါ်လာ|ဘတ်/.test(q)) {
     return my ? 'ငွေလဲနှုန်း အချက်အလက် ပြင်ဆင်နေပါသည်...' : 'Preparing exchange rate update...';
   }

@@ -31,7 +31,8 @@ type ExpenseCategory =
   | 'rent'
   | 'misc';
 type PaymentMethodSingle = 'cash' | 'bank_transfer' | 'card' | 'mobile_wallet';
-type AdminSection = 'overview' | 'pos' | 'facilities' | 'trips' | 'bookings' | 'admins';
+type AdminSection = 'overview' | 'pos' | 'facilities' | 'trips' | 'bookings' | 'rewards' | 'admins';
+type LoyaltyTierName = 'Standard' | 'Silver' | 'Gold' | 'VIP';
 
 interface RateCardItem {
   id: string;
@@ -198,11 +199,44 @@ interface SettingsSnapshot {
   language?: 'en' | 'my';
 }
 
+interface LoyaltyTierSnapshot {
+  tier: LoyaltyTierName;
+  minPoints: number;
+  discountPercent: number;
+}
+
+interface LoyaltySnapshot {
+  points: number;
+  tier: LoyaltyTierName;
+  discountPercent: number;
+  nextTier: LoyaltyTierName | null;
+  pointsToNextTier: number;
+  progressPercent: number;
+  pointsPerDelivery: number;
+  tiers: LoyaltyTierSnapshot[];
+}
+
+interface PromoCodeSnapshot {
+  id: string;
+  code: string;
+  description: string;
+  discountType: 'percentage' | 'fixed_mmk';
+  value: number;
+  facilityId: string;
+  minOrderMmk?: number;
+  maxUses: number;
+  usedCount: number;
+  expiresAt: string;
+  isActive: boolean;
+}
+
 interface AppContextSnapshot {
   facilities: FacilitySnapshot[];
   shipmentTrips: TripSnapshot[];
   currentUserBookings: BookingSnapshot[];
   settings: SettingsSnapshot;
+  loyalty?: LoyaltySnapshot;
+  promoCodes?: PromoCodeSnapshot[];
   adminOps?: AdminOpsSnapshot;
 }
 
@@ -382,6 +416,7 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
   'facilities',
   'trips',
   'bookings',
+  'rewards',
   'admins',
 ]);
 const VALID_TABS = new Set(['home', 'package', 'profile', 'admin']);
@@ -509,6 +544,71 @@ function normalizeContext(raw: unknown, userRole: 'guest' | 'user' | 'admin'): A
     }
   }
 
+  const rawLoyalty = obj.loyalty && typeof obj.loyalty === 'object'
+    ? (obj.loyalty as Record<string, unknown>)
+    : null;
+  const validTiers = new Set<LoyaltyTierName>(['Standard', 'Silver', 'Gold', 'VIP']);
+  const loyalty: LoyaltySnapshot = rawLoyalty && userRole !== 'guest'
+    ? {
+        points: Math.max(0, Math.floor(Number(rawLoyalty.points) || 0)),
+        tier: validTiers.has(rawLoyalty.tier as LoyaltyTierName)
+          ? (rawLoyalty.tier as LoyaltyTierName)
+          : 'Standard',
+        discountPercent: Math.max(0, Math.min(50, Number(rawLoyalty.discountPercent) || 0)),
+        nextTier: validTiers.has(rawLoyalty.nextTier as LoyaltyTierName)
+          ? (rawLoyalty.nextTier as LoyaltyTierName)
+          : null,
+        pointsToNextTier: Math.max(0, Math.floor(Number(rawLoyalty.pointsToNextTier) || 0)),
+        progressPercent: Math.max(0, Math.min(100, Math.round(Number(rawLoyalty.progressPercent) || 0))),
+        pointsPerDelivery: Math.max(0, Math.round(Number(rawLoyalty.pointsPerDelivery) || 10)),
+        tiers: Array.isArray(rawLoyalty.tiers)
+          ? (rawLoyalty.tiers as LoyaltyTierSnapshot[])
+              .filter((t) => t && validTiers.has(t.tier))
+              .slice(0, 4)
+          : [
+              { tier: 'Standard', minPoints: 0, discountPercent: 0 },
+              { tier: 'Silver', minPoints: 50, discountPercent: 3 },
+              { tier: 'Gold', minPoints: 150, discountPercent: 5 },
+              { tier: 'VIP', minPoints: 300, discountPercent: 10 },
+            ],
+      }
+    : {
+        points: 0,
+        tier: 'Standard',
+        discountPercent: 0,
+        nextTier: 'Silver',
+        pointsToNextTier: 50,
+        progressPercent: 0,
+        pointsPerDelivery: Math.max(0, Math.round(Number(rawLoyalty?.pointsPerDelivery) || 10)),
+        tiers: [
+          { tier: 'Standard', minPoints: 0, discountPercent: 0 },
+          { tier: 'Silver', minPoints: 50, discountPercent: 3 },
+          { tier: 'Gold', minPoints: 150, discountPercent: 5 },
+          { tier: 'VIP', minPoints: 300, discountPercent: 10 },
+        ],
+      };
+
+  const promoCodes: PromoCodeSnapshot[] = Array.isArray(obj.promoCodes)
+    ? (obj.promoCodes as Record<string, unknown>[])
+        .filter((p) => p && typeof p === 'object' && typeof p.code === 'string')
+        .slice(0, 60)
+        .map((p) => ({
+          id: String(p.id || p.code),
+          code: String(p.code || '').trim().toUpperCase().slice(0, 32),
+          description: String(p.description || '').trim().slice(0, 160),
+          discountType: p.discountType === 'fixed_mmk' ? 'fixed_mmk' : 'percentage',
+          value: Math.max(0, Number(p.value) || 0),
+          facilityId: typeof p.facilityId === 'string' && p.facilityId.trim() ? p.facilityId.trim() : 'ALL',
+          minOrderMmk: Number.isFinite(Number(p.minOrderMmk)) && Number(p.minOrderMmk) > 0
+            ? Math.round(Number(p.minOrderMmk))
+            : undefined,
+          maxUses: Math.max(0, Math.round(Number(p.maxUses) || 0)),
+          usedCount: Math.max(0, Math.round(Number(p.usedCount) || 0)),
+          expiresAt: typeof p.expiresAt === 'string' ? p.expiresAt : '',
+          isActive: Boolean(p.isActive),
+        }))
+    : [];
+
   const normalized: AppContextSnapshot = {
     facilities,
     shipmentTrips,
@@ -519,6 +619,8 @@ function normalizeContext(raw: unknown, userRole: 'guest' | 'user' | 'admin'): A
       fxToMmk,
       language: s.language === 'my' ? 'my' : 'en',
     },
+    loyalty,
+    promoCodes,
   };
 
   // Strictly ignore adminOps for non-admin callers
@@ -534,6 +636,96 @@ function normalizeContext(raw: unknown, userRole: 'guest' | 'user' | 'admin'): A
   }
 
   return normalized;
+}
+
+function validatePromoSnapshot(params: {
+  promoCodes: PromoCodeSnapshot[];
+  codeInput: string;
+  facilityId?: string;
+  subtotalMmk?: number;
+  nowMs?: number;
+}): { valid: true; promo: PromoCodeSnapshot } | { valid: false; code: string; reason: string; promo?: PromoCodeSnapshot } {
+  const normalizedCode = (params.codeInput || '').trim().toUpperCase();
+  if (!normalizedCode) {
+    return { valid: false, code: '', reason: 'No promo code provided.' };
+  }
+  const match = params.promoCodes.find((p) => p.code.toUpperCase() === normalizedCode);
+  if (!match) {
+    return { valid: false, code: normalizedCode, reason: `Promo code "${normalizedCode}" does not exist.` };
+  }
+  if (!match.isActive) {
+    return { valid: false, code: normalizedCode, reason: `Promo code "${normalizedCode}" is currently paused.`, promo: match };
+  }
+  const nowMs = params.nowMs ?? Date.now();
+  const expiresMs = Date.parse(match.expiresAt);
+  if (Number.isFinite(expiresMs) && expiresMs < nowMs) {
+    return { valid: false, code: normalizedCode, reason: `Promo code "${normalizedCode}" has expired.`, promo: match };
+  }
+  if (match.maxUses > 0 && match.usedCount >= match.maxUses) {
+    return {
+      valid: false,
+      code: normalizedCode,
+      reason: `Promo code "${normalizedCode}" has reached its maximum redemptions (${match.maxUses}).`,
+      promo: match,
+    };
+  }
+  const promoFac = (match.facilityId || 'ALL').trim();
+  if (params.facilityId && promoFac !== 'ALL' && promoFac !== params.facilityId) {
+    return {
+      valid: false,
+      code: normalizedCode,
+      reason: `Promo code "${normalizedCode}" is not valid for this shipping hub.`,
+      promo: match,
+    };
+  }
+  const minOrderMmk = Math.max(0, Number(match.minOrderMmk) || 0);
+  if (params.subtotalMmk !== undefined && minOrderMmk > 0 && params.subtotalMmk < minOrderMmk) {
+    return {
+      valid: false,
+      code: normalizedCode,
+      reason: `Minimum order of ${minOrderMmk.toLocaleString('en-US')} MMK required for "${normalizedCode}".`,
+      promo: match,
+    };
+  }
+  return { valid: true, promo: match };
+}
+
+function calculateDiscountedTotals(params: {
+  subtotalAmount: number;
+  currency: CurrencyCode;
+  fxRateToMmk: number;
+  tierDiscountPercent: number;
+  promo?: PromoCodeSnapshot | null;
+}) {
+  const subtotalAmount = roundForCurrency(Math.max(0, params.subtotalAmount), params.currency);
+  const tierDiscountPercent = Math.max(0, Math.min(50, Number(params.tierDiscountPercent) || 0));
+  const tierDiscountAmount = roundForCurrency(subtotalAmount * (tierDiscountPercent / 100), params.currency);
+  const afterTierAmount = roundForCurrency(Math.max(0, subtotalAmount - tierDiscountAmount), params.currency);
+
+  let promoDiscountAmount = 0;
+  let promoCodeUsed: string | undefined;
+  if (params.promo) {
+    promoCodeUsed = params.promo.code.toUpperCase();
+    const rawPromo =
+      params.promo.discountType === 'percentage'
+        ? afterTierAmount * (Math.max(0, Math.min(100, params.promo.value)) / 100)
+        : Math.max(0, params.promo.value) / (params.currency === 'MMK' ? 1 : Math.max(1, params.fxRateToMmk));
+    promoDiscountAmount = Math.min(afterTierAmount, roundForCurrency(rawPromo, params.currency));
+  }
+
+  const finalTotalAmount = roundForCurrency(Math.max(0, afterTierAmount - promoDiscountAmount), params.currency);
+  const finalTotalMmk =
+    params.currency === 'MMK' ? Math.round(finalTotalAmount) : Math.round(finalTotalAmount * params.fxRateToMmk);
+
+  return {
+    subtotalAmount,
+    tierDiscountPercent,
+    tierDiscountAmount,
+    promoCodeUsed,
+    promoDiscountAmount,
+    finalTotalAmount,
+    finalTotalMmk,
+  };
 }
 
 function normalizeHistory(raw: unknown): HistoryMessage[] {
@@ -586,11 +778,12 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
       type: 'function',
       name: 'estimate_shipping_cost',
       description:
-        'Calculate itemized fees using the trip live rate card plus MMK equivalent. Only call when trip/hub AND item type/weight/quantity are known.',
+        'Calculate itemized fees using the trip live rate card, automatic Loyalty Tier discount, optional promoCode discount, plus MMK equivalent. Only call when trip/hub AND item type/weight/quantity are known.',
       parameters: {
         type: 'object',
         properties: {
           tripId: { type: 'string', description: 'Trip id or tripCode.' },
+          promoCode: { type: 'string', description: 'Optional promo code to validate and apply.' },
           items: {
             type: 'array',
             items: {
@@ -623,11 +816,12 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
       type: 'function',
       name: 'prepare_booking_draft',
       description:
-        'Prepare a customer booking confirmation card when route and rough items are known. Never submits directly.',
+        'Prepare a customer booking confirmation card when route and rough items are known, automatically applying loyalty tier discount and optional promoCode. Never submits directly.',
       parameters: {
         type: 'object',
         properties: {
           tripId: { type: 'string' },
+          promoCode: { type: 'string', description: 'Optional promo code to include on the booking draft.' },
           items: {
             type: 'array',
             items: {
@@ -643,6 +837,20 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
           },
         },
         required: ['tripId', 'items'],
+      },
+    },
+    {
+      type: 'function',
+      name: 'check_loyalty_and_promos',
+      description:
+        'Check the logged-in user loyalty points, current tier (Standard/Silver/Gold/VIP), automatic discount %, progress to next tier, and list active promo codes or validate a specific promo code.',
+      parameters: {
+        type: 'object',
+        properties: {
+          promoCode: { type: 'string', description: 'Optional promo code to validate.' },
+          country: { type: 'string', description: 'Optional hub country/city filter when validating a route-specific promo.' },
+          orderAmountMmk: { type: 'number', description: 'Optional order amount in MMK for min-order validation.' },
+        },
       },
     },
     {
@@ -949,13 +1157,13 @@ function buildToolDeclarations(userRole: 'guest' | 'user' | 'admin') {
         type: 'function',
         name: 'admin_navigate_section',
         description:
-          'ADMIN ONLY: Switch the Admin Console directly to overview, pos, facilities, trips, bookings, or admins, and optionally pre-fill the bookings search box.',
+          'ADMIN ONLY: Switch the Admin Console directly to overview, pos, facilities, trips, bookings, rewards, or admins, and optionally pre-fill the bookings search box.',
         parameters: {
           type: 'object',
           properties: {
             section: {
               type: 'string',
-              enum: ['overview', 'pos', 'facilities', 'trips', 'bookings', 'admins'],
+              enum: ['overview', 'pos', 'facilities', 'trips', 'bookings', 'rewards', 'admins'],
             },
             bookingSearch: { type: 'string', description: 'Optional tracking code or customer name filter when opening bookings.' },
           },
@@ -1014,6 +1222,22 @@ function buildSystemInstruction(
     })
     .join('\n');
 
+  const activePromosSummary = (ctx.promoCodes ?? [])
+    .filter((p) => {
+      if (!p.isActive) return false;
+      const exp = Date.parse(p.expiresAt);
+      if (Number.isFinite(exp) && exp < Date.now()) return false;
+      if (p.maxUses > 0 && p.usedCount >= p.maxUses) return false;
+      return true;
+    })
+    .map((p) => {
+      const fac = p.facilityId === 'ALL' ? 'ALL hubs' : ctx.facilities.find((f) => f.id === p.facilityId)?.country || p.facilityId;
+      const val = p.discountType === 'percentage' ? `${p.value}% off` : `${p.value.toLocaleString('en-US')} MMK off`;
+      const min = p.minOrderMmk ? ` | min=${p.minOrderMmk.toLocaleString('en-US')} MMK` : '';
+      return `- ${p.code} (${val}, hub=${fac}${min}, uses=${p.usedCount}/${p.maxUses}, exp=${p.expiresAt.slice(0, 10)}): ${p.description}`;
+    })
+    .join('\n');
+
   if (userRole === 'admin') {
     const departedTrips = sortedTrips.filter((t) => t.status === 'departed').slice(0, 8);
     const departedSummary = departedTrips
@@ -1050,6 +1274,10 @@ LIVE EXCHANGE RATES: ${fxLine || 'none'}
 LIVE COUNTS: ${ctx.currentUserBookings.length} bookings | ${invCount} invoices (${unpaidInvs.length} unpaid/partial) | ${ctx.adminOps?.expenses.length ?? 0} expenses | ${ctx.adminOps?.customers.length ?? 0} customers
 OPEN CASH SHIFTS: ${shiftSummary || 'None open'}
 
+ACTIVE PROMO CODES & LOYALTY:
+- Points per completed delivery: ${ctx.loyalty?.pointsPerDelivery ?? 10} pts
+${activePromosSummary || '- (no active promo codes)'}
+
 LIVE HUBS:
 ${facilitySummary || '(none loaded)'}
 
@@ -1060,7 +1288,7 @@ DEPARTED TRIPS (in transit):
 ${departedSummary || '(none)'}
 
 OPERATIONAL SOP & DOMAIN TRAINING:
-1. **Package Lifecycle**: booked → received → in_transit → ready_for_pickup → delivered (or cancelled). When confirming actual received weight, pass \`confirmedWeightKg\` and set \`posStage: 'weighed_invoiced'\` if appropriate.
+1. **Package Lifecycle**: booked → received → in_transit → ready_for_pickup → delivered (or cancelled). When confirming actual received weight, pass \`confirmedWeightKg\` and set \`posStage: 'weighed_invoiced'\` if appropriate. Marking a package \`delivered\` automatically awards loyalty completion points once.
 2. **Trip Lifecycle**: scheduled → boarding (auto within 7 days of departure) → departed (via \`admin_bulk_dispatch_trip\`) → arrived (via \`admin_bulk_arrive_trip\`, moves in_transit → ready_for_pickup).
 3. **Currency & Accounting Discipline**:
    - Native hub currencies: USD (US), EUR (EU), JPY (JP), KRW (KR), SGD (SG), CNY (CN), THB (TH), MMK (MM).
@@ -1081,9 +1309,15 @@ OPERATIONAL SOP & DOMAIN TRAINING:
    - "Open counter shift with 200000 MMK float" → call \`admin_manage_cash_shift\` with \`action: 'open'\`, \`openingFloat: 200000\`, \`currency: 'MMK'\`.
    - "Write a Viber pickup notice for THA-270102-01-001" → search record if needed, then call \`admin_draft_customer_message\` with a warm, ready-to-paste slip.
    - "New booking for walk-in customer from Thailand" → call \`admin_open_proxy_booking\` with \`tripRef: 'Thailand'\`.
-   - "Open POS" / "Go to bookings" → call \`admin_navigate_section\`.
+   - "Open POS" / "Go to bookings" / "Open rewards & promos" → call \`admin_navigate_section\`.
 6. **Communication Style**: Keep responses tight, structured, executive-ready (2–4 crisp lines + exact card below). Avoid filler, apologies, or dumping raw JSON.`;
   }
+
+  const loyaltyLine = isAuthenticated && ctx.loyalty
+    ? `${ctx.loyalty.tier} Tier (${ctx.loyalty.points} pts · ${ctx.loyalty.discountPercent}% auto discount${
+        ctx.loyalty.nextTier ? ` · ${ctx.loyalty.pointsToNextTier} pts to ${ctx.loyalty.nextTier}` : ' · Top Tier'
+      })`
+    : `Guest (Sign in to earn ${ctx.loyalty?.pointsPerDelivery ?? 10} pts per delivery & unlock tier discounts)`;
 
   return `You are **DropSwift AI**, a sharp, helpful air cargo & parcel forwarding specialist for DropSwift.
 Reply in the exact same language as the user (natural English or natural Burmese/Myanmar Unicode). Match their tone and keep answers crisp, direct, and conversational.
@@ -1091,9 +1325,13 @@ Reply in the exact same language as the user (natural English or natural Burmese
 CURRENT SESSION:
 - Authenticated: ${isAuthenticated ? 'yes' : 'no (guest)'}
 - Role: ${userRole}
+- Loyalty Status: ${loyaltyLine}
 - Display Currency: ${ctx.settings.displayCurrency}
 - Show MMK Equivalent: ${ctx.settings.showMmkEquivalent ? 'yes' : 'no'}
 - Visible bookings count: ${ctx.currentUserBookings.length}
+
+ACTIVE PROMO CODES (valid only if active, unexpired, within max uses, and matching hub/min order):
+${activePromosSummary || '(no active promo codes)'}
 
 LIVE FACILITIES (ground strictly in these):
 ${facilitySummary || '(none loaded)'}
@@ -1105,9 +1343,10 @@ INTENT ROUTING & STRICT RELEVANCE RULES:
 1. Answer the user's actual question FIRST in plain conversational text. Never dump raw JSON or unrelated country trips.
 2. Do NOT call \`get_upcoming_trips\` unless the user specifically asks about schedules, departure dates, available routes, or upcoming trips.
 3. Greeting / small talk → respond warmly in 1–2 short sentences.
-4. Cost estimate / booking draft → if missing country, item type, or weight/quantity, ask one brief clarifying question.
-5. Tracking → call \`track_my_packages\`.
-6. Ground every date, rate, address, and contact strictly in live appContext. Never say a booking or edit is already finalized — tell the user to review and tap the confirmation button on the card.`;
+4. Loyalty points, tier discounts, or promo code questions ("how many points do I have?", "what promo codes work?", "is WELCOME10 valid?") → call \`check_loyalty_and_promos\`.
+5. Cost estimate / booking draft → if missing country, item type, or weight/quantity, ask one brief clarifying question. If the user mentions a promo code, pass \`promoCode\` to \`estimate_shipping_cost\` or \`prepare_booking_draft\`.
+6. Tracking → call \`track_my_packages\`.
+7. Ground every date, rate, address, tier, promo code, and contact strictly in live appContext. Never say a booking or edit is already finalized — tell the user to review and tap the confirmation button on the card.`;
 }
 
 function executeTool(
@@ -1270,12 +1509,52 @@ function executeTool(
       return { toolOutput: { ok: false, error: 'Please include at least one item.' } };
     }
 
-    const totalAmount = roundForCurrency(lines.reduce((s, l) => s + l.lineTotal, 0), currency);
-    const totalMmk = currency === 'MMK' ? Math.round(totalAmount) : Math.round(totalAmount * fx);
+    const subtotalAmount = roundForCurrency(lines.reduce((s, l) => s + l.lineTotal, 0), currency);
+    const subtotalMmk = toMmk(subtotalAmount, currency, fx);
+    const tierDiscountPercent = isAuthenticated ? (ctx.loyalty?.discountPercent ?? 0) : 0;
+    const requestedPromo = typeof rawArgs.promoCode === 'string' ? rawArgs.promoCode.trim().toUpperCase() : '';
+    let matchedPromo: PromoCodeSnapshot | null = null;
+    let promoFeedback: string | undefined;
+
+    if (requestedPromo) {
+      const validation = validatePromoSnapshot({
+        promoCodes: ctx.promoCodes ?? [],
+        codeInput: requestedPromo,
+        facilityId: trip.facilityId,
+        subtotalMmk,
+      });
+      if (validation.valid) {
+        matchedPromo = validation.promo;
+      } else {
+        promoFeedback = validation.reason;
+      }
+    }
+
+    const discounted = calculateDiscountedTotals({
+      subtotalAmount,
+      currency,
+      fxRateToMmk: fx,
+      tierDiscountPercent,
+      promo: matchedPromo,
+    });
 
     if (name === 'estimate_shipping_cost') {
       return {
-        toolOutput: { ok: true, tripCode: trip.tripCode, currency, fxToMmk: fx, items: lines, totalAmount, totalMmk },
+        toolOutput: {
+          ok: true,
+          tripCode: trip.tripCode,
+          currency,
+          fxToMmk: fx,
+          items: lines,
+          subtotalAmount: discounted.subtotalAmount,
+          tierDiscountPercent: discounted.tierDiscountPercent,
+          tierDiscountAmount: discounted.tierDiscountAmount,
+          promoCodeUsed: discounted.promoCodeUsed,
+          promoDiscountAmount: discounted.promoDiscountAmount,
+          promoFeedback,
+          totalAmount: discounted.finalTotalAmount,
+          totalMmk: discounted.finalTotalMmk,
+        },
         card: {
           id: makeUid('est'),
           type: 'estimate',
@@ -1286,8 +1565,14 @@ function executeTool(
           currency,
           mmkFxRate: fx,
           items: lines,
-          totalAmount,
-          totalMmk,
+          subtotalAmount: discounted.subtotalAmount,
+          tierDiscountPercent: discounted.tierDiscountPercent,
+          tierDiscountAmount: discounted.tierDiscountAmount,
+          promoCodeUsed: discounted.promoCodeUsed,
+          promoDiscountAmount: discounted.promoDiscountAmount,
+          promoFeedback,
+          totalAmount: discounted.finalTotalAmount,
+          totalMmk: discounted.finalTotalMmk,
         },
       };
     }
@@ -1302,8 +1587,14 @@ function executeTool(
         requiresConfirmation: true,
         tripCode: trip.tripCode,
         currency,
-        totalAmount,
-        totalMmk,
+        subtotalAmount: discounted.subtotalAmount,
+        tierDiscountPercent: discounted.tierDiscountPercent,
+        tierDiscountAmount: discounted.tierDiscountAmount,
+        promoCodeUsed: discounted.promoCodeUsed,
+        promoDiscountAmount: discounted.promoDiscountAmount,
+        promoFeedback,
+        totalAmount: discounted.finalTotalAmount,
+        totalMmk: discounted.finalTotalMmk,
         itemCount: lines.length,
         isAuthenticated,
       },
@@ -1319,9 +1610,137 @@ function executeTool(
         currency,
         mmkFxRate: fx,
         items: lines,
-        totalAmount,
-        totalMmk,
+        subtotalAmount: discounted.subtotalAmount,
+        tierDiscountPercent: discounted.tierDiscountPercent,
+        tierDiscountAmount: discounted.tierDiscountAmount,
+        promoCodeUsed: discounted.promoCodeUsed,
+        promoDiscountAmount: discounted.promoDiscountAmount,
+        promoFeedback,
+        totalAmount: discounted.finalTotalAmount,
+        totalMmk: discounted.finalTotalMmk,
         status: 'pending',
+      },
+    };
+  }
+
+  if (name === 'check_loyalty_and_promos') {
+    const country = typeof rawArgs.country === 'string' ? rawArgs.country.trim() : '';
+    const fac = country ? findFacility(country) : undefined;
+    const rawOrderMmk = Number(rawArgs.orderAmountMmk);
+    const subtotalMmk = Number.isFinite(rawOrderMmk) && rawOrderMmk > 0 ? Math.round(rawOrderMmk) : undefined;
+    const requestedPromo = typeof rawArgs.promoCode === 'string' ? rawArgs.promoCode.trim().toUpperCase() : '';
+    const allPromos = ctx.promoCodes ?? [];
+
+    let checkedPromo:
+      | {
+          code: string;
+          valid: boolean;
+          reason?: string;
+          description?: string;
+          discountType?: 'percentage' | 'fixed_mmk';
+          value?: number;
+          facilityId?: string;
+          facilityLabel?: string;
+          minOrderMmk?: number;
+          expiresAt?: string;
+        }
+      | undefined;
+
+    if (requestedPromo) {
+      const validation = validatePromoSnapshot({
+        promoCodes: allPromos,
+        codeInput: requestedPromo,
+        facilityId: fac?.id,
+        subtotalMmk,
+      });
+      const promoObj = validation.promo;
+      const facLabel = promoObj
+        ? promoObj.facilityId === 'ALL'
+          ? 'All hubs'
+          : facilitiesById.get(promoObj.facilityId)?.country || promoObj.facilityId
+        : undefined;
+      checkedPromo = validation.valid
+        ? {
+            code: validation.promo.code,
+            valid: true,
+            description: validation.promo.description,
+            discountType: validation.promo.discountType,
+            value: validation.promo.value,
+            facilityId: validation.promo.facilityId,
+            facilityLabel: facLabel,
+            minOrderMmk: validation.promo.minOrderMmk,
+            expiresAt: validation.promo.expiresAt,
+          }
+        : {
+            code: validation.code || requestedPromo,
+            valid: false,
+            reason: validation.reason,
+            description: promoObj?.description,
+            discountType: promoObj?.discountType,
+            value: promoObj?.value,
+            facilityId: promoObj?.facilityId,
+            facilityLabel: facLabel,
+            minOrderMmk: promoObj?.minOrderMmk,
+            expiresAt: promoObj?.expiresAt,
+          };
+    }
+
+    const nowMs = Date.now();
+    const activePromos = allPromos
+      .filter((p) => {
+        if (!p.isActive) return false;
+        const exp = Date.parse(p.expiresAt);
+        if (Number.isFinite(exp) && exp < nowMs) return false;
+        if (p.maxUses > 0 && p.usedCount >= p.maxUses) return false;
+        if (fac && p.facilityId !== 'ALL' && p.facilityId !== fac.id) return false;
+        return true;
+      })
+      .map((p) => ({
+        code: p.code,
+        description: p.description,
+        discountType: p.discountType,
+        value: p.value,
+        facilityId: p.facilityId,
+        facilityLabel:
+          p.facilityId === 'ALL'
+            ? 'All hubs'
+            : facilitiesById.get(p.facilityId)?.country || p.facilityId,
+        minOrderMmk: p.minOrderMmk,
+        expiresAt: p.expiresAt,
+        remainingUses: p.maxUses > 0 ? Math.max(0, p.maxUses - p.usedCount) : null,
+      }));
+
+    const loyaltyInfo = ctx.loyalty ?? {
+      points: 0,
+      tier: 'Standard' as LoyaltyTierName,
+      discountPercent: 0,
+      nextTier: 'Silver' as LoyaltyTierName,
+      pointsToNextTier: 50,
+      progressPercent: 0,
+      pointsPerDelivery: 10,
+      tiers: [],
+    };
+
+    return {
+      toolOutput: {
+        ok: true,
+        isAuthenticated,
+        loyalty: loyaltyInfo,
+        checkedPromo,
+        activePromos,
+      },
+      card: {
+        id: makeUid('loy'),
+        type: 'loyalty_promo',
+        points: loyaltyInfo.points,
+        tier: loyaltyInfo.tier,
+        discountPercent: loyaltyInfo.discountPercent,
+        nextTier: loyaltyInfo.nextTier,
+        pointsToNextTier: loyaltyInfo.pointsToNextTier,
+        progressPercent: loyaltyInfo.progressPercent,
+        pointsPerDelivery: loyaltyInfo.pointsPerDelivery,
+        checkedPromo,
+        activePromos,
       },
     };
   }

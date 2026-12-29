@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CreditCard,
   Edit3,
+  Gift,
   Info,
   LayoutDashboard,
   Lock,
@@ -39,6 +40,7 @@ import { AdminPosFinanceView } from './admin/AdminPosFinanceView';
 import { AdminProxyBookingModal } from './admin/AdminProxyBookingModal';
 import { AdminDataBackupModal } from './admin/AdminDataBackupModal';
 import { AdminNotificationBell } from './admin/AdminNotificationBell';
+import { AdminRewardsPromosPanel } from './admin/AdminRewardsPromosPanel';
 import { FirestoreRulesSyncBanner } from './admin/FirestoreRulesSyncBanner';
 import type {
   CurrencyCode,
@@ -79,9 +81,10 @@ import {
   formatMoney,
   getCurrencyForRegion,
 } from '../utils/currency';
+import { calculateBookingDiscounts } from '../utils/loyalty';
 import { Avatar } from './Avatar';
 
-type AdminTab = 'overview' | 'pos' | 'facilities' | 'trips' | 'bookings' | 'admins';
+type AdminTab = 'overview' | 'pos' | 'facilities' | 'trips' | 'bookings' | 'rewards' | 'admins';
 const ADMIN_PAGE_SIZE = 20;
 
 interface AdminDashboardProps {
@@ -275,6 +278,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     state,
     sortedTrips,
     facilitiesById,
+    promoCodes,
     saveFacility,
     saveTrip,
     updateBookingDetails,
@@ -471,6 +475,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
     { id: 'facilities', label: t('adminFacilities'), shortLabel: t('adminTabShortFacilities'), Icon: Building2 },
     { id: 'trips', label: t('adminTrips'), shortLabel: t('adminTabShortTrips'), Icon: PlaneTakeoff },
     { id: 'bookings', label: t('adminBookings'), shortLabel: t('adminTabShortBookings'), Icon: PackageCheck },
+    { id: 'rewards', label: t('adminRewardsPromos'), shortLabel: t('adminTabShortRewards'), Icon: Gift },
     { id: 'admins', label: t('adminAdmins'), shortLabel: t('adminTabShortAccounts'), Icon: Users },
   ];
 
@@ -1549,6 +1554,9 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
             </div>
           )}
 
+          {/* REWARDS & PROMO CODES */}
+          {activeTab === 'rewards' && <AdminRewardsPromosPanel onToast={showToast} />}
+
           {/* ACCOUNTS — DIVIDED INTO ADMIN ACCOUNTS & USER ACCOUNTS */}
           {activeTab === 'admins' && (
             <div className="space-y-5">
@@ -1804,10 +1812,10 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
       </div>
 
       {/* Mobile-only floating bottom tab bar (icon color highlight, no background pill) */}
-      <div className="pb-safe pointer-events-none fixed bottom-0 left-1/2 z-30 flex w-full max-w-md -translate-x-1/2 justify-center px-3 pb-3 lg:hidden">
+      <div className="pb-safe pointer-events-none fixed bottom-0 left-1/2 z-30 flex w-full max-w-md -translate-x-1/2 justify-center px-2 pb-3 lg:hidden">
         <nav
           aria-label="Admin mobile navigation"
-          className="pointer-events-auto grid w-full grid-cols-6 items-center rounded-full border border-[#0B3C5D]/12 bg-white/95 p-1.5 shadow-[0_10px_30px_rgba(11,60,93,0.16)] backdrop-blur-md dark:border-sky-300/15 dark:bg-[#0D2134]/95 dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+          className="pointer-events-auto grid w-full grid-cols-7 items-center rounded-full border border-[#0B3C5D]/12 bg-white/95 p-1 shadow-[0_10px_30px_rgba(11,60,93,0.16)] backdrop-blur-md dark:border-sky-300/15 dark:bg-[#0D2134]/95 dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
         >
           {navItems.map(({ id, shortLabel, label, Icon }) => {
             const isActive = activeTab === id;
@@ -1818,14 +1826,14 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
                 onClick={() => setActiveTab(id)}
                 aria-label={label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`pressable flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-full bg-transparent text-[10px] font-bold ${
+                className={`pressable flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-full bg-transparent text-[9.5px] font-bold ${
                   isActive
                     ? 'text-[#0B3C5D] dark:text-slate-100'
                     : 'text-slate-400 hover:text-[#0B3C5D] dark:text-slate-500 dark:hover:text-slate-200'
                 }`}
               >
                 <Icon
-                  className={`h-5 w-5 transition-transform duration-200 ${
+                  className={`h-4.5 w-4.5 transition-transform duration-200 ${
                     isActive ? 'scale-110 text-[#F26430] dark:text-[#FF8C3B]' : ''
                   }`}
                   strokeWidth={isActive ? 2.4 : 2}
@@ -1901,6 +1909,7 @@ export function AdminDashboard({ onExit }: AdminDashboardProps) {
           booking={statusUpdateTarget}
           facility={facilitiesById[statusUpdateTarget.facilityId]}
           rateCard={state.trips.find((tr) => tr.id === statusUpdateTarget.tripId)?.rateCard || []}
+          promoCodes={promoCodes}
           onClose={() => setStatusUpdateTarget(null)}
           onSave={async (nextStatus, location, note, pricingConfirmation) => {
             const res = await updatePackageStatus(
@@ -2499,12 +2508,14 @@ function StatusUpdateModal({
   booking,
   facility,
   rateCard,
+  promoCodes,
   onClose,
   onSave,
 }: {
   booking: PackageBooking;
   facility?: Facility;
   rateCard: RateCardItem[];
+  promoCodes: import('../types/domain').PromoCode[];
   onClose: () => void;
   onSave: (
     nextStatus: PackageStatus,
@@ -2534,10 +2545,40 @@ function StatusUpdateModal({
     statusValue === 'received' ||
     (statusValue !== 'booked' && !isPricingConfirmed(booking));
 
-  const totals = useMemo(
-    () => calculateBookingTotals(items, booking.currency, booking.mmkFxRateSnapshot),
-    [booking.currency, booking.mmkFxRateSnapshot, items],
-  );
+  const totals = useMemo(() => {
+    const raw = calculateBookingTotals(items, booking.currency, booking.mmkFxRateSnapshot);
+    const matchedPromo = booking.promoCodeUsed
+      ? promoCodes.find(
+          (p) => p.code.trim().toUpperCase() === booking.promoCodeUsed?.trim().toUpperCase(),
+        ) ?? null
+      : null;
+    const discounted = calculateBookingDiscounts({
+      subtotal: raw.subtotal,
+      handlingFee: raw.handlingFee,
+      currency: booking.currency,
+      fxRateToMmk: booking.mmkFxRateSnapshot,
+      tierDiscountPercent: booking.tierDiscountPercent ?? 0,
+      promo: matchedPromo,
+    });
+    return {
+      subtotal: raw.subtotal,
+      handlingFee: raw.handlingFee,
+      subtotalAmount: discounted.subtotalAmount,
+      tierDiscountPercent: discounted.tierDiscountPercent,
+      tierDiscountAmount: discounted.tierDiscountAmount,
+      promoDiscountAmount: discounted.promoDiscountAmount,
+      finalTotalAmount: discounted.finalTotalAmount,
+      totalAmount: discounted.finalTotalAmount,
+      totalMmkSnapshot: discounted.finalTotalMmk,
+    };
+  }, [
+    booking.currency,
+    booking.mmkFxRateSnapshot,
+    booking.promoCodeUsed,
+    booking.tierDiscountPercent,
+    items,
+    promoCodes,
+  ]);
 
   const updateItemLine = (idx: number, patch: Partial<PackageItem>) => {
     setItems((prev) =>
@@ -2584,6 +2625,11 @@ function StatusUpdateModal({
           items,
           subtotal: totals.subtotal,
           handlingFee: totals.handlingFee,
+          subtotalAmount: totals.subtotalAmount,
+          tierDiscountPercent: totals.tierDiscountPercent,
+          tierDiscountAmount: totals.tierDiscountAmount,
+          promoDiscountAmount: totals.promoDiscountAmount,
+          finalTotalAmount: totals.finalTotalAmount,
           totalAmount: totals.totalAmount,
           totalMmkSnapshot: totals.totalMmkSnapshot,
           pricingConfirmed: true,
@@ -2741,19 +2787,41 @@ function StatusUpdateModal({
                   ))}
                 </div>
 
-                <div className="flex items-baseline justify-between border-t border-[#0A7EA4]/20 pt-2 text-xs">
-                  <span className="font-bold text-[#0B3C5D] dark:text-slate-100">
-                    {t('confirmedDueLabel')} ({booking.currency})
-                  </span>
-                  <div className="text-right">
-                    <p className="font-mono text-base font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
-                      {formatMoney(totals.totalAmount, booking.currency)}
-                    </p>
-                    {booking.currency !== 'MMK' && (
-                      <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                        ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
+                <div className="space-y-1.5 border-t border-[#0A7EA4]/20 pt-2 text-xs">
+                  {(totals.tierDiscountAmount > 0 || totals.promoDiscountAmount > 0) && (
+                    <div className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      <div className="flex justify-between">
+                        <span>{t('subtotalLabel')}</span>
+                        <span className="font-mono tabular-nums">{formatMoney(totals.subtotalAmount, booking.currency)}</span>
+                      </div>
+                      {totals.tierDiscountAmount > 0 && (
+                        <div className="flex justify-between text-[#0A7EA4] dark:text-sky-300">
+                          <span>{t('tierDiscountLine', { tier: 'Member', percent: totals.tierDiscountPercent })}</span>
+                          <span className="font-mono tabular-nums">-{formatMoney(totals.tierDiscountAmount, booking.currency)}</span>
+                        </div>
+                      )}
+                      {totals.promoDiscountAmount > 0 && booking.promoCodeUsed && (
+                        <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                          <span>{t('promoDiscountLine', { code: booking.promoCodeUsed })}</span>
+                          <span className="font-mono tabular-nums">-{formatMoney(totals.promoDiscountAmount, booking.currency)}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex items-baseline justify-between">
+                    <span className="font-bold text-[#0B3C5D] dark:text-slate-100">
+                      {t('confirmedDueLabel')} ({booking.currency})
+                    </span>
+                    <div className="text-right">
+                      <p className="font-mono text-base font-extrabold text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
+                        {formatMoney(totals.totalAmount, booking.currency)}
                       </p>
-                    )}
+                      {booking.currency !== 'MMK' && (
+                        <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                          ≈ {formatMoney(totals.totalMmkSnapshot, 'MMK')}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
               </section>

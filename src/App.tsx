@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { Download, Home, Package, Settings, User, WifiOff } from 'lucide-react';
+import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { Avatar } from './components/Avatar';
 import { BrandLogo } from './components/BrandLogo';
 import {
@@ -12,36 +13,54 @@ import { HomeView } from './components/HomeView';
 import { InstallAutoBanner } from './components/InstallSheet';
 import { NotificationBell } from './components/NotificationBell';
 import { hasSeenOnboarding, OnboardingModal } from './components/OnboardingModal';
+import { RewardEarnedModal } from './components/RewardEarnedModal';
 import { AppProvider, useApp } from './context/AppContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useI18n } from './i18n/translations';
 import { consumePendingAiDraft, type AiBookingDraftCard, type AiTabTarget } from './lib/aiAssistant';
-import type { Facility, ShipmentTrip } from './types/domain';
+import type { Facility, RewardNotification, ShipmentTrip } from './types/domain';
 
-const AiAssistantDrawer = lazy(() =>
-  import('./components/AiAssistantDrawer').then((m) => ({ default: m.AiAssistantDrawer })),
-);
+function isDynamicImportError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk \d+ failed|error loading dynamically imported module/i.test(
+    msg,
+  );
+}
 
-const AdminDashboard = lazy(() =>
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    try {
+      return await factory();
+    } catch (firstError) {
+      if (!isDynamicImportError(firstError)) throw firstError;
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      return await factory();
+    }
+  });
+}
+
+const AdminDashboard = lazyWithRetry(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
 );
-const AuthModal = lazy(() =>
+const AuthModal = lazyWithRetry(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal })),
 );
-const BookingModal = lazy(() =>
+const BookingModal = lazyWithRetry(() =>
   import('./components/BookingModal').then((m) => ({ default: m.BookingModal })),
 );
-const InstallGuideSheet = lazy(() =>
+const InstallGuideSheet = lazyWithRetry(() =>
   import('./components/InstallSheet').then((m) => ({ default: m.InstallGuideSheet })),
 );
-const PackagesView = lazy(() =>
+const PackagesView = lazyWithRetry(() =>
   import('./components/PackagesView').then((m) => ({ default: m.PackagesView })),
 );
-const ProfileView = lazy(() =>
+const ProfileView = lazyWithRetry(() =>
   import('./components/ProfileView').then((m) => ({ default: m.ProfileView })),
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
 
@@ -71,7 +90,16 @@ function ViewFallback() {
 }
 
 function DropSwiftShell() {
-  const { isReady, currentUser, state, facilitiesById } = useApp();
+  const {
+    isReady,
+    currentUser,
+    state,
+    facilitiesById,
+    loyaltyConfig,
+    activeRewardNotification,
+    unseenRewardNotifications,
+    markRewardNotificationSeen,
+  } = useApp();
   const { t } = useI18n();
   const isOnline = useOnlineStatus();
   const pwa = usePWAInstall();
@@ -96,9 +124,11 @@ function DropSwiftShell() {
     trip: ShipmentTrip;
     facility: Facility;
     draftItems?: AiBookingDraftCard['items'];
+    promoCode?: string;
   } | null>(null);
   const [confirmationToast, setConfirmationToast] = useState<string | null>(null);
   const [newlyBookedCode, setNewlyBookedCode] = useState<string | null>(null);
+  const [receiptTargetCode, setReceiptTargetCode] = useState<string | null>(null);
 
   useEffect(() => {
     const syncRoute = () => setIsAdminRoute(isAdminPath());
@@ -183,7 +213,12 @@ function DropSwiftShell() {
         const trip = state.trips.find((tr) => tr.id === savedDraft.tripId);
         const facility = facilitiesById[savedDraft.facilityId];
         if (trip && facility) {
-          setBookingTarget({ trip, facility, draftItems: savedDraft.items });
+          setBookingTarget({
+            trip,
+            facility,
+            draftItems: savedDraft.items,
+            promoCode: savedDraft.promoCodeUsed,
+          });
         }
       }
       return;
@@ -197,7 +232,12 @@ function DropSwiftShell() {
       const trip = state.trips.find((tr) => tr.id === action.draft!.tripId);
       const facility = facilitiesById[action.draft.facilityId];
       if (trip && facility) {
-        setBookingTarget({ trip, facility, draftItems: action.draft.items });
+        setBookingTarget({
+          trip,
+          facility,
+          draftItems: action.draft.items,
+          promoCode: action.draft.promoCodeUsed,
+        });
       }
     }
   };
@@ -255,6 +295,35 @@ function DropSwiftShell() {
       );
     }, 4500);
   };
+
+  const handleRewardViewReceipt = (notification: RewardNotification) => {
+    markRewardNotificationSeen(notification.id);
+    const hasBooking = Boolean(
+      currentUser &&
+        state.bookings.some(
+          (b) =>
+            b.userId === currentUser.id &&
+            b.trackingCode.trim().toUpperCase() === notification.trackingCode.trim().toUpperCase(),
+        ),
+    );
+    if (hasBooking) {
+      setReceiptTargetCode(notification.trackingCode);
+      setActiveTab('profile');
+    } else {
+      setNewlyBookedCode(notification.trackingCode);
+      setActiveTab('packages');
+    }
+  };
+
+  const showRewardModal = Boolean(
+    currentUser &&
+      activeRewardNotification &&
+      (activeTab === 'home' || activeTab === 'packages' || activeTab === 'profile') &&
+      !authModalOpen &&
+      !bookingTarget &&
+      !showOnboarding &&
+      !pwa.showGuideSheet,
+  );
 
   return (
     <div className="min-h-screen bg-[#F4F8FB] dark:bg-[#071521]">
@@ -405,6 +474,8 @@ function DropSwiftShell() {
               <ProfileView
                 onOpenAdmin={enterAdminPortal}
                 onSignedOut={() => setActiveTab('home')}
+                initialReceiptTrackingCode={receiptTargetCode}
+                onConsumeInitialReceipt={() => setReceiptTargetCode(null)}
               />
             </Suspense>
           )}
@@ -481,10 +552,11 @@ function DropSwiftShell() {
       {bookingTarget && (
         <Suspense fallback={null}>
           <BookingModal
-            key={`${bookingTarget.trip.id}-${currentUser?.id || 'guest'}-${bookingTarget.draftItems?.length || 0}`}
+            key={`${bookingTarget.trip.id}-${currentUser?.id || 'guest'}-${bookingTarget.draftItems?.length || 0}-${bookingTarget.promoCode || ''}`}
             trip={bookingTarget.trip}
             facility={bookingTarget.facility}
             initialDraftItems={bookingTarget.draftItems}
+            initialPromoCode={bookingTarget.promoCode}
             onClose={() => setBookingTarget(null)}
             onBooked={handleBooked}
           />
@@ -519,30 +591,45 @@ function DropSwiftShell() {
         }}
       />
 
-      {/* Floating DropSwift AI Assistant */}
-      <Suspense fallback={null}>
-        <AiAssistantDrawer
-          variant="customer"
-          onNavigateTab={handleAiNavigate}
-          onOpenAuth={handleAiOpenAuth}
-          onOpenBookingForm={(trip, facility, draft) => {
-            if (!currentUser) {
-              setAuthInitialMode('signup');
-              setAuthReason(t('authReasonBook', { tripCode: trip.tripCode }));
-              setPendingAction(
-                draft
-                  ? { type: 'draft', draft }
-                  : { type: 'book', trip, facility },
-              );
-              setAuthModalOpen(true);
-              return;
-            }
-            setBookingTarget({ trip, facility, draftItems: draft?.items });
-          }}
-          onViewPackage={handleAiViewPackage}
-          onBookingCreated={handleBooked}
+      {/* Transaction Complete & Points Earned Modal */}
+      {showRewardModal && currentUser && activeRewardNotification && (
+        <RewardEarnedModal
+          notification={activeRewardNotification}
+          currentUserPoints={currentUser.points ?? 0}
+          loyaltyConfig={loyaltyConfig}
+          queueTotalCount={unseenRewardNotifications.length}
+          onViewReceipt={handleRewardViewReceipt}
+          onClose={markRewardNotificationSeen}
         />
-      </Suspense>
+      )}
+
+      {/* Floating DropSwift AI Assistant */}
+      <AiAssistantDrawer
+        variant="customer"
+        onNavigateTab={handleAiNavigate}
+        onOpenAuth={handleAiOpenAuth}
+        onOpenBookingForm={(trip, facility, draft) => {
+          if (!currentUser) {
+            setAuthInitialMode('signup');
+            setAuthReason(t('authReasonBook', { tripCode: trip.tripCode }));
+            setPendingAction(
+              draft
+                ? { type: 'draft', draft }
+                : { type: 'book', trip, facility },
+            );
+            setAuthModalOpen(true);
+            return;
+          }
+          setBookingTarget({
+            trip,
+            facility,
+            draftItems: draft?.items,
+            promoCode: draft?.promoCodeUsed,
+          });
+        }}
+        onViewPackage={handleAiViewPackage}
+        onBookingCreated={handleBooked}
+      />
     </div>
   );
 }

@@ -44,6 +44,7 @@ const SECTION_LABELS: Record<AiAdminSectionTarget, string> = {
   facilities: 'Hubs / Facilities',
   trips: 'Trips & Rates',
   bookings: 'Bookings',
+  rewards: 'Rewards & Promos',
   admins: 'Accounts & Roles',
 };
 

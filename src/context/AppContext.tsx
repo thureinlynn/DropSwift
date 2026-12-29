@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
@@ -16,17 +16,26 @@ import {
   commitBulkDispatchDocs,
   createBookingDoc,
   deleteBookingDoc,
+  deletePromoCodeDoc,
+  deliverBookingWithPointsTransaction,
   fetchOrCreateUserProfile,
   importBackupToFirestore,
   saveGlobalFxDoc,
+  saveLoyaltyConfigDoc,
   seedDefaultCatalogDocs,
+  seedDemoPromoCodesDocs,
   setUserRoleDocs,
   subscribeAllUsersForAdmin,
+  subscribeCurrentUserDoc,
+  subscribePointTransactions,
+  subscribePromoCodes,
   subscribePublicCatalog,
   subscribeUserBookings,
+  togglePromoCodeActiveDoc,
   updateBookingDoc,
   updateUserProfileDoc,
   upsertFacilityDoc,
+  upsertPromoCodeDoc,
   upsertTripDoc,
 } from '../data/firestoreService';
 import {
@@ -43,7 +52,15 @@ import {
   updateBookingPosStageTransaction,
   voidPosInvoiceTransaction,
 } from '../data/posFirestoreService';
+import { SEED_PROMO_CODES } from '../data/seed';
 import { convertToMmk, DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
+import {
+  calculateBookingDiscounts,
+  computeUserTierStatus,
+  DEFAULT_LOYALTY_CONFIG,
+  normalizeLoyaltyConfig,
+  validatePromoCode,
+} from '../utils/loyalty';
 import { getDemoDataBreakdown, type DropSwiftBackupPayload } from '../utils/backupData';
 import {
   auth,
@@ -65,18 +82,34 @@ import type {
   Facility,
   Invoice,
   InvoiceLineItem,
+  LoyaltyConfig,
   PackageBooking,
   PackageItem,
   PackageStatus,
   PaymentMethod,
   PaymentRecord,
   PaymentSplitPart,
+  PointTransaction,
   PosIntakeStage,
+  PromoCode,
+  RewardNotification,
   ShipmentTrip,
   UserAccount,
   UserGender,
   VolumetricDimensions,
 } from '../types/domain';
+import {
+  createLocalRewardNotificationRepository,
+  createRewardNotificationRecord,
+  enqueueRewardNotification,
+  formatRouteSummary,
+  getNextUnseenRewardNotification,
+  getUnseenRewardNotificationsForUser,
+  markRewardNotificationAsSeen,
+  reconcileDeliveredRewardNotifications,
+  REWARD_NOTIFICATIONS_STORAGE_KEY,
+  type CreateRewardNotificationInput,
+} from '../utils/rewardNotifications';
 import {
   applyAutoTripStatus,
   calculateBookingTotals,
@@ -91,7 +124,6 @@ import {
   resolveEffectiveTripStatus,
   sortTripsByNearestDeparture,
   type StatusPricingConfirmation,
-  updateBookingStatusWithTimeline,
   validateBookingItems,
 } from '../utils/cargoLogic';
 import {
@@ -103,6 +135,8 @@ import {
 } from '../utils/posAccounting';
 
 const UI_PREFS_KEY = 'dropswift_ui_prefs_v1';
+const LOCAL_PROMOS_KEY = 'dropswift_promo_codes_v1';
+const LOCAL_PROMOS_CLEARED_KEY = 'dropswift_promos_cleared_v1';
 
 interface CreateBookingInput {
   tripId: string;
@@ -110,6 +144,7 @@ interface CreateBookingInput {
   recipientPhone: string;
   deliveryNotes?: string;
   items: PackageItem[];
+  promoCode?: string;
 }
 
 interface AuthResult {
@@ -204,6 +239,10 @@ interface AppContextValue {
   sortedTrips: ShipmentTrip[];
   currentUser: UserAccount | null;
   facilitiesById: Record<string, Facility>;
+  // Loyalty & Promo Collections
+  promoCodes: PromoCode[];
+  pointTransactions: PointTransaction[];
+  loyaltyConfig: LoyaltyConfig;
   // Admin POS & Finance Collections
   invoices: Invoice[];
   payments: PaymentRecord[];
@@ -326,12 +365,25 @@ interface AppContextValue {
     deletedFacilities?: number;
     error?: string;
   }>;
+  // Loyalty & Promo Actions
+  savePromoCode: (promo: PromoCode) => Promise<AuthResult>;
+  togglePromoCodeActive: (promoId: string, isActive: boolean) => Promise<AuthResult>;
+  deletePromoCode: (promoId: string) => Promise<AuthResult>;
+  seedDemoPromoCodes: () => Promise<{ ok: boolean; count?: number; error?: string }>;
+  updateLoyaltyConfig: (config: LoyaltyConfig) => Promise<AuthResult>;
+  // Reward Notification Queue
+  rewardNotifications: RewardNotification[];
+  unseenRewardNotifications: RewardNotification[];
+  activeRewardNotification: RewardNotification | null;
+  markRewardNotificationSeen: (notificationId: string) => void;
+  queueRewardNotification: (input: CreateRewardNotificationInput) => void;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
   showMmkEquivalent: true,
   displayCurrency: 'NATIVE',
   customFxToMmk: { ...DEFAULT_FX_TO_MMK },
+  loyaltyConfig: DEFAULT_LOYALTY_CONFIG,
   language: 'en',
   theme: 'light',
 };
@@ -350,6 +402,9 @@ function loadUiPrefs(): AppSettings {
       language: parsed.language === 'my' ? 'my' : 'en',
       theme: parsed.theme === 'dark' ? 'dark' : 'light',
       customFxToMmk: { ...DEFAULT_FX_TO_MMK },
+      loyaltyConfig: parsed.loyaltyConfig
+        ? normalizeLoyaltyConfig(parsed.loyaltyConfig)
+        : DEFAULT_LOYALTY_CONFIG,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -365,8 +420,35 @@ function saveUiPrefs(settings: AppSettings) {
         displayCurrency: settings.displayCurrency,
         language: settings.language,
         theme: settings.theme,
+        loyaltyConfig: settings.loyaltyConfig,
       }),
     );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadLocalPromoCodes(): PromoCode[] {
+  try {
+    if (localStorage.getItem(LOCAL_PROMOS_CLEARED_KEY) === '1') {
+      const rawCleared = localStorage.getItem(LOCAL_PROMOS_KEY);
+      if (rawCleared) return JSON.parse(rawCleared) as PromoCode[];
+      return [];
+    }
+    const raw = localStorage.getItem(LOCAL_PROMOS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PromoCode[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return SEED_PROMO_CODES.map((p) => ({ ...p }));
+}
+
+function saveLocalPromoCodes(promos: PromoCode[]) {
+  try {
+    localStorage.setItem(LOCAL_PROMOS_KEY, JSON.stringify(promos));
   } catch {
     // ignore storage errors
   }
@@ -391,11 +473,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [shifts, setShifts] = useState<CashShift[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [firestorePromoCodes, setFirestorePromoCodes] = useState<PromoCode[]>([]);
+  const [hasPromoSnapshot, setHasPromoSnapshot] = useState(false);
+  const [promoPermissionDenied, setPromoPermissionDenied] = useState(false);
+  const [localPromoCodes, setLocalPromoCodes] = useState<PromoCode[]>(() => loadLocalPromoCodes());
+  const [pointTransactions, setPointTransactions] = useState<PointTransaction[]>([]);
   const [financeError, setFinanceError] = useState<string | null>(null);
   const [financePermissionDenied, setFinancePermissionDenied] = useState(false);
   const [financeDeniedCollections, setFinanceDeniedCollections] = useState<string[]>([]);
   const [financeRetryTick, setFinanceRetryTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadUiPrefs());
+  const rewardNotificationRepo = useMemo(() => createLocalRewardNotificationRepository(), []);
+  const [rewardNotifications, setRewardNotifications] = useState<RewardNotification[]>(() =>
+    rewardNotificationRepo.loadAll(),
+  );
+  const observedBookingStatusesRef = useRef<Map<string, PackageStatus>>(new Map());
+  const liveTransitionIdsRef = useRef<Set<string>>(new Set());
 
   const retryFinanceSubscription = useCallback(() => {
     setFinanceError(null);
@@ -464,6 +557,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           },
         }));
       },
+      onLoyaltyConfig: (loyaltyCfg) => {
+        setSettings((prev) => {
+          const next = { ...prev, loyaltyConfig: loyaltyCfg };
+          saveUiPrefs(next);
+          return next;
+        });
+      },
       onError: (err) => {
         window.clearTimeout(loadTimeout);
         settled = true;
@@ -477,11 +577,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
     });
 
+    const unsubPromos = subscribePromoCodes(
+      (list) => {
+        setFirestorePromoCodes(list);
+        setHasPromoSnapshot(true);
+        setPromoPermissionDenied(false);
+      },
+      () => {
+        setPromoPermissionDenied(true);
+      },
+    );
+
     return () => {
       window.clearTimeout(loadTimeout);
       unsub();
+      unsubPromos();
     };
-  }, []);
+  }, [financeRetryTick]);
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
@@ -549,6 +661,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsub();
     };
   }, []);
+
+  // Subscribe to current user doc live (points, tier, profile updates)
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const unsub = subscribeCurrentUserDoc(firebaseUser.uid, (liveUser) => {
+      setCurrentUser((prev) => {
+        if (!prev) return liveUser;
+        return {
+          ...liveUser,
+          avatarUrl: prev.avatarUrl || liveUser.avatarUrl,
+        };
+      });
+    });
+    return () => unsub();
+  }, [authReady, firebaseUser]);
+
+  // Subscribe to pointTransactions once signed in
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !currentUser) {
+      setPointTransactions([]);
+      return;
+    }
+    const unsub = subscribePointTransactions(
+      firebaseUser.uid,
+      isAdmin,
+      (list) => setPointTransactions(list),
+      () => {
+        // fallback gracefully if rules are not yet published
+        setPointTransactions([]);
+      },
+    );
+    return () => unsub();
+  }, [authReady, firebaseUser, currentUser, isAdmin, financeRetryTick]);
 
   // Subscribe to bookings once signed in
   useEffect(() => {
@@ -645,6 +790,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [trips],
   );
 
+  const loyaltyConfig = useMemo(
+    () => normalizeLoyaltyConfig(settings.loyaltyConfig),
+    [settings.loyaltyConfig],
+  );
+
+  const promoCodes = useMemo(() => {
+    if (promoPermissionDenied || !hasPromoSnapshot) {
+      return localPromoCodes;
+    }
+    if (firestorePromoCodes.length > 0) {
+      return firestorePromoCodes;
+    }
+    try {
+      if (localStorage.getItem(LOCAL_PROMOS_CLEARED_KEY) === '1') {
+        return [];
+      }
+    } catch {
+      // ignore storage
+    }
+    return localPromoCodes;
+  }, [firestorePromoCodes, hasPromoSnapshot, localPromoCodes, promoPermissionDenied]);
+
   const state = useMemo<AppDataState>(
     () => ({
       facilities,
@@ -652,8 +819,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bookings,
       users: usersForState,
       settings,
+      promoCodes,
+      pointTransactions,
     }),
-    [bookings, effectiveTrips, facilities, settings, usersForState],
+    [bookings, effectiveTrips, facilities, pointTransactions, promoCodes, settings, usersForState],
   );
 
   const facilitiesById = useMemo(() => {
@@ -663,6 +832,99 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [facilities]);
 
   const sortedTrips = useMemo(() => sortTripsByNearestDeparture(effectiveTrips), [effectiveTrips]);
+
+  const queueRewardNotification = useCallback(
+    (input: CreateRewardNotificationInput) => {
+      const record = createRewardNotificationRecord({
+        ...input,
+        loyaltyConfig: input.loyaltyConfig ?? loyaltyConfig,
+      });
+      if (!record) return;
+      setRewardNotifications((prev) => {
+        const next = enqueueRewardNotification(prev, record);
+        if (next !== prev) {
+          rewardNotificationRepo.saveAll(next);
+        }
+        return next;
+      });
+    },
+    [loyaltyConfig, rewardNotificationRepo],
+  );
+
+  const markRewardNotificationSeen = useCallback(
+    (notificationId: string) => {
+      setRewardNotifications((prev) => {
+        const next = markRewardNotificationAsSeen(prev, notificationId);
+        if (next !== prev) {
+          rewardNotificationRepo.saveAll(next);
+        }
+        return next;
+      });
+    },
+    [rewardNotificationRepo],
+  );
+
+  // Sync delivered bookings into the user's reward notification queue (supports cross-device updates)
+  useEffect(() => {
+    if (!currentUser) {
+      observedBookingStatusesRef.current.clear();
+      liveTransitionIdsRef.current.clear();
+      return;
+    }
+
+    const prevMap = observedBookingStatusesRef.current;
+    for (const b of bookings) {
+      const prevStatus = prevMap.get(b.id);
+      if (prevStatus && prevStatus !== 'delivered' && b.status === 'delivered') {
+        liveTransitionIdsRef.current.add(b.id);
+      }
+      prevMap.set(b.id, b.status);
+    }
+
+    setRewardNotifications((prev) => {
+      const { next, changed } = reconcileDeliveredRewardNotifications({
+        existing: prev,
+        userId: currentUser.id,
+        userPoints: currentUser.points ?? 0,
+        bookings,
+        facilitiesById,
+        trips: effectiveTrips,
+        loyaltyConfig,
+        liveTransitionBookingIds: liveTransitionIdsRef.current,
+      });
+      if (changed) {
+        rewardNotificationRepo.saveAll(next);
+      }
+      return changed ? next : prev;
+    });
+  }, [
+    bookings,
+    currentUser,
+    effectiveTrips,
+    facilitiesById,
+    loyaltyConfig,
+    rewardNotificationRepo,
+  ]);
+
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === REWARD_NOTIFICATIONS_STORAGE_KEY) {
+        setRewardNotifications(rewardNotificationRepo.loadAll());
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [rewardNotificationRepo]);
+
+  const unseenRewardNotifications = useMemo(
+    () => getUnseenRewardNotificationsForUser(rewardNotifications, currentUser?.id),
+    [currentUser?.id, rewardNotifications],
+  );
+
+  const activeRewardNotification = useMemo(
+    () => getNextUnseenRewardNotification(rewardNotifications, currentUser?.id),
+    [currentUser?.id, rewardNotifications],
+  );
 
   const signInWithEmail = useCallback(
     async (email: string, password: string): Promise<AuthResult> => {
@@ -971,7 +1233,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         facility.currency === 'MMK'
           ? 1
           : settings.customFxToMmk[facility.currency] || facility.mmkFxRate;
-      const totals = calculateBookingTotals(input.items, facility.currency, effectiveFx);
+      const baseTotals = calculateBookingTotals(input.items, facility.currency, effectiveFx);
+      const subtotalMmk = convertToMmk(baseTotals.subtotal, facility.currency, effectiveFx);
+      const tierStatus = computeUserTierStatus(currentUser.points ?? 0, loyaltyConfig);
+
+      let matchedPromo: PromoCode | null = null;
+      if (input.promoCode && input.promoCode.trim()) {
+        const promoCheck = validatePromoCode({
+          promoCodes,
+          codeInput: input.promoCode,
+          facilityId: facility.id,
+          subtotalMmk,
+        });
+        if (!promoCheck.valid) {
+          return { ok: false, error: promoCheck.reason };
+        }
+        matchedPromo = promoCheck.promo;
+      }
+
+      const discountTotals = calculateBookingDiscounts({
+        subtotal: baseTotals.subtotal,
+        handlingFee: baseTotals.handlingFee,
+        currency: facility.currency,
+        fxRateToMmk: effectiveFx,
+        tierDiscountPercent: tierStatus.discountPercent,
+        promo: matchedPromo,
+      });
+
       const now = new Date().toISOString();
       const booking: PackageBooking = {
         id: `pkg-${Date.now()}`,
@@ -989,10 +1277,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         currency: facility.currency,
         mmkFxRateSnapshot: effectiveFx,
         items: input.items,
-        subtotal: totals.subtotal,
-        handlingFee: totals.handlingFee,
-        totalAmount: totals.totalAmount,
-        totalMmkSnapshot: totals.totalMmkSnapshot,
+        subtotal: discountTotals.subtotalAmount,
+        subtotalAmount: discountTotals.subtotalAmount,
+        handlingFee: discountTotals.handlingFee,
+        tierDiscountPercent: discountTotals.tierDiscountPercent,
+        tierDiscountAmount: discountTotals.tierDiscountAmount,
+        ...(discountTotals.promoCodeUsed ? { promoCodeUsed: discountTotals.promoCodeUsed } : {}),
+        promoDiscountAmount: discountTotals.promoDiscountAmount,
+        finalTotalAmount: discountTotals.finalTotalAmount,
+        totalAmount: discountTotals.finalTotalAmount,
+        totalMmkSnapshot: discountTotals.finalTotalMmk,
+        pointsEarned: 0,
+        pointsAwarded: false,
         pricingConfirmed: false,
         status: 'booked',
         createdAt: now,
@@ -1002,19 +1298,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             status: 'booked',
             timestamp: now,
             location: 'Online Portal',
-            note: `Booking created for trip ${trip.tripCode} (${facility.city} → ${trip.destinationCity}). Final weight and due price will be confirmed once received at hub.`,
+            note: `Booking created for trip ${trip.tripCode} (${facility.city} → ${trip.destinationCity}).${discountTotals.tierDiscountPercent > 0 ? ` ${tierStatus.tier} tier -${discountTotals.tierDiscountPercent}% applied.` : ''}${discountTotals.promoCodeUsed ? ` Promo ${discountTotals.promoCodeUsed} applied.` : ''} Final weight and due price will be confirmed once received at hub.`,
           },
         ],
       };
 
+      const promoSyncedInFirestore = Boolean(
+        matchedPromo && firestorePromoCodes.some((p) => p.id === matchedPromo.id),
+      );
       try {
-        await createBookingDoc(booking);
+        await createBookingDoc(
+          booking,
+          promoSyncedInFirestore ? matchedPromo?.id : undefined,
+        );
+        if (matchedPromo && !promoSyncedInFirestore) {
+          setLocalPromoCodes((prev) => {
+            const next = prev.map((p) =>
+              p.id === matchedPromo!.id ? { ...p, usedCount: p.usedCount + 1 } : p,
+            );
+            saveLocalPromoCodes(next);
+            return next;
+          });
+        }
         return { ok: true, booking };
       } catch (err) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save booking.') };
       }
     },
-    [bookings, currentUser, effectiveTrips, facilitiesById, firebaseUser, settings.customFxToMmk],
+    [
+      bookings,
+      currentUser,
+      effectiveTrips,
+      facilitiesById,
+      firebaseUser,
+      firestorePromoCodes.length,
+      loyaltyConfig,
+      promoCodes,
+      promoPermissionDenied,
+      settings.customFxToMmk,
+    ],
   );
 
   const saveFacility = useCallback(
@@ -1107,6 +1429,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const now = new Date().toISOString();
       const cleanItems = patch.items.map((item) => ({ ...item, itemType: item.itemType.trim() }));
       const totals = calculateBookingTotals(cleanItems, existing.currency, existing.mmkFxRateSnapshot);
+      const existingPromo = existing.promoCodeUsed
+        ? promoCodes.find((p) => p.code.toUpperCase() === existing.promoCodeUsed?.toUpperCase()) ?? null
+        : null;
+      const discountCalc = calculateBookingDiscounts({
+        subtotal: totals.subtotal,
+        handlingFee: totals.handlingFee,
+        currency: existing.currency,
+        fxRateToMmk: existing.mmkFxRateSnapshot,
+        tierDiscountPercent: existing.tierDiscountPercent ?? 0,
+        promo: existingPromo,
+      });
       const derivedKg =
         patch.confirmedWeightKg !== undefined
           ? patch.confirmedWeightKg
@@ -1119,10 +1452,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recipientPhone: patch.recipientPhone.trim(),
         deliveryNotes: patch.deliveryNotes?.trim() || undefined,
         items: cleanItems,
-        subtotal: totals.subtotal,
-        handlingFee: totals.handlingFee,
-        totalAmount: totals.totalAmount,
-        totalMmkSnapshot: totals.totalMmkSnapshot,
+        subtotal: discountCalc.subtotalAmount,
+        subtotalAmount: discountCalc.subtotalAmount,
+        handlingFee: discountCalc.handlingFee,
+        tierDiscountPercent: discountCalc.tierDiscountPercent,
+        tierDiscountAmount: discountCalc.tierDiscountAmount,
+        promoDiscountAmount: existingPromo
+          ? discountCalc.promoDiscountAmount
+          : Math.min(discountCalc.afterTierAmount, existing.promoDiscountAmount ?? 0),
+        finalTotalAmount: existingPromo
+          ? discountCalc.finalTotalAmount
+          : Math.max(0, discountCalc.afterTierAmount - Math.min(discountCalc.afterTierAmount, existing.promoDiscountAmount ?? 0)),
+        totalAmount: existingPromo
+          ? discountCalc.finalTotalAmount
+          : Math.max(0, discountCalc.afterTierAmount - Math.min(discountCalc.afterTierAmount, existing.promoDiscountAmount ?? 0)),
+        totalMmkSnapshot: existingPromo
+          ? discountCalc.finalTotalMmk
+          : convertToMmk(
+              Math.max(0, discountCalc.afterTierAmount - Math.min(discountCalc.afterTierAmount, existing.promoDiscountAmount ?? 0)),
+              existing.currency,
+              existing.mmkFxRateSnapshot,
+            ),
         ...(shouldConfirm
           ? {
               pricingConfirmed: true,
@@ -1141,7 +1491,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update booking.') };
       }
     },
-    [bookings, currentUser?.id, currentUser?.name, isAdmin],
+    [bookings, currentUser?.id, currentUser?.name, isAdmin, promoCodes],
   );
 
   const deleteBooking = useCallback(
@@ -1179,22 +1529,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             confirmedBy: pricingConfirmation.confirmedBy || currentUser?.name || 'Hub Staff',
           }
         : undefined;
-      const updated = updateBookingStatusWithTimeline(
-        existing,
-        status,
-        location,
-        note,
-        new Date().toISOString(),
-        enrichedConfirmation,
-      );
       try {
-        await updateBookingDoc(updated, true);
+        const result = await deliverBookingWithPointsTransaction({
+          booking: existing,
+          status,
+          location,
+          note,
+          pricingConfirmation: enrichedConfirmation,
+          loyaltyConfig,
+          actorName: currentUser?.name || 'Hub Staff',
+        });
+        if (result.awardedPoints > 0) {
+          const ownerUser = usersForState.find((u) => u.id === existing.userId);
+          const basePoints = Math.max(0, Math.floor(Number(ownerUser?.points) || 0));
+          const trip = effectiveTrips.find((tr) => tr.id === existing.tripId);
+          const facility = facilitiesById[existing.facilityId];
+          queueRewardNotification({
+            userId: existing.userId,
+            trackingCode: existing.trackingCode,
+            bookingId: existing.id,
+            routeSummary: formatRouteSummary(facility, trip),
+            pointsEarned: result.awardedPoints,
+            totalPoints: basePoints + result.awardedPoints,
+            loyaltyConfig,
+            completedAt: new Date().toISOString(),
+          });
+        }
         return { ok: true };
       } catch (err) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update status.') };
       }
     },
-    [bookings, currentUser?.name],
+    [
+      bookings,
+      currentUser?.name,
+      effectiveTrips,
+      facilitiesById,
+      loyaltyConfig,
+      queueRewardNotification,
+      usersForState,
+    ],
   );
 
   const bulkDispatchTrip = useCallback(
@@ -1510,7 +1884,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const booking = bookings.find((b) => b.id === bookingId);
       if (!booking) return { ok: false, error: 'Booking not found.' };
       try {
-        await updateBookingPosStageTransaction({
+        const result = await updateBookingPosStageTransaction({
           booking,
           stage,
           location,
@@ -1518,12 +1892,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           confirmedWeightKg,
           actorNameOverride: currentUser.name,
         });
+        if (result.awardedPoints > 0) {
+          const ownerUser = usersForState.find((u) => u.id === booking.userId);
+          const basePoints = Math.max(0, Math.floor(Number(ownerUser?.points) || 0));
+          const trip = effectiveTrips.find((tr) => tr.id === booking.tripId);
+          const facility = facilitiesById[booking.facilityId];
+          queueRewardNotification({
+            userId: booking.userId,
+            trackingCode: booking.trackingCode,
+            bookingId: booking.id,
+            routeSummary: formatRouteSummary(facility, trip),
+            pointsEarned: result.awardedPoints,
+            totalPoints: basePoints + result.awardedPoints,
+            loyaltyConfig,
+            completedAt: new Date().toISOString(),
+          });
+        }
         return { ok: true };
       } catch (err) {
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update stage.') };
       }
     },
-    [bookings, currentUser, isAdmin],
+    [
+      bookings,
+      currentUser,
+      effectiveTrips,
+      facilitiesById,
+      isAdmin,
+      loyaltyConfig,
+      queueRewardNotification,
+      usersForState,
+    ],
   );
 
   const openCashShift = useCallback(
@@ -1793,6 +2192,151 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [bookings, currentUser, effectiveTrips, expenses, facilities, isAdmin]);
 
+  const savePromoCode = useCallback(
+    async (promo: PromoCode): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can manage promo codes.' };
+      }
+      const cleanCode = promo.code.trim().toUpperCase();
+      if (cleanCode.length < 2) {
+        return { ok: false, error: 'Promo code must be at least 2 characters.' };
+      }
+      const normalized: PromoCode = {
+        ...promo,
+        id: promo.id || `promo-${cleanCode.toLowerCase()}-${Date.now().toString(36)}`,
+        code: cleanCode,
+        value: Math.max(0, Number(promo.value) || 0),
+        maxUses: Math.max(0, Math.round(Number(promo.maxUses) || 0)),
+        usedCount: Math.max(0, Math.round(Number(promo.usedCount) || 0)),
+        facilityId: promo.facilityId || 'ALL',
+      };
+      try {
+        localStorage.removeItem(LOCAL_PROMOS_CLEARED_KEY);
+      } catch {
+        // ignore storage
+      }
+      if (promoPermissionDenied) {
+        setLocalPromoCodes((prev) => {
+          const exists = prev.some((p) => p.id === normalized.id);
+          const next = exists
+            ? prev.map((p) => (p.id === normalized.id ? normalized : p))
+            : [...prev, normalized];
+          saveLocalPromoCodes(next);
+          return next;
+        });
+        return { ok: true };
+      }
+      try {
+        await upsertPromoCodeDoc(normalized);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save promo code.') };
+      }
+    },
+    [currentUser, isAdmin, promoPermissionDenied],
+  );
+
+  const togglePromoCodeActive = useCallback(
+    async (promoId: string, isActive: boolean): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can update promo codes.' };
+      }
+      if (promoPermissionDenied || !firestorePromoCodes.some((p) => p.id === promoId)) {
+        setLocalPromoCodes((prev) => {
+          const next = prev.map((p) => (p.id === promoId ? { ...p, isActive } : p));
+          saveLocalPromoCodes(next);
+          return next;
+        });
+        if (promoPermissionDenied) return { ok: true };
+      }
+      try {
+        if (firestorePromoCodes.some((p) => p.id === promoId)) {
+          await togglePromoCodeActiveDoc(promoId, isActive);
+        } else {
+          const target = promoCodes.find((p) => p.id === promoId);
+          if (target) await upsertPromoCodeDoc({ ...target, isActive });
+        }
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not toggle promo code.') };
+      }
+    },
+    [currentUser, firestorePromoCodes, isAdmin, promoCodes, promoPermissionDenied],
+  );
+
+  const deletePromoCode = useCallback(
+    async (promoId: string): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can delete promo codes.' };
+      }
+      setLocalPromoCodes((prev) => {
+        const next = prev.filter((p) => p.id !== promoId);
+        saveLocalPromoCodes(next);
+        if (next.length === 0) {
+          try {
+            localStorage.setItem(LOCAL_PROMOS_CLEARED_KEY, '1');
+          } catch {
+            // ignore storage
+          }
+        }
+        return next;
+      });
+      if (promoPermissionDenied) return { ok: true };
+      try {
+        if (firestorePromoCodes.some((p) => p.id === promoId)) {
+          await deletePromoCodeDoc(promoId);
+        }
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not delete promo code.') };
+      }
+    },
+    [currentUser, firestorePromoCodes, isAdmin, promoPermissionDenied],
+  );
+
+  const seedDemoPromoCodes = useCallback(async () => {
+    if (!currentUser || !isAdmin) {
+      return { ok: false, error: 'Only administrators can seed demo promo codes.' };
+    }
+    try {
+      localStorage.removeItem(LOCAL_PROMOS_CLEARED_KEY);
+    } catch {
+      // ignore storage
+    }
+    setLocalPromoCodes(SEED_PROMO_CODES.map((p) => ({ ...p })));
+    saveLocalPromoCodes(SEED_PROMO_CODES);
+    if (promoPermissionDenied) {
+      return { ok: true, count: SEED_PROMO_CODES.length };
+    }
+    try {
+      const count = await seedDemoPromoCodesDocs();
+      return { ok: true, count };
+    } catch (err) {
+      return { ok: false, error: getFirebaseErrorMessage(err, 'Could not seed demo promo codes.') };
+    }
+  }, [currentUser, isAdmin, promoPermissionDenied]);
+
+  const updateLoyaltyConfig = useCallback(
+    async (config: LoyaltyConfig): Promise<AuthResult> => {
+      if (!currentUser || !isAdmin) {
+        return { ok: false, error: 'Only administrators can update loyalty configuration.' };
+      }
+      const clean = normalizeLoyaltyConfig(config);
+      setSettings((prev) => {
+        const next = { ...prev, loyaltyConfig: clean };
+        saveUiPrefs(next);
+        return next;
+      });
+      try {
+        await saveLoyaltyConfigDoc(clean, settings.customFxToMmk);
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save loyalty settings.') };
+      }
+    },
+    [currentUser, isAdmin, settings.customFxToMmk],
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       isReady,
@@ -1807,6 +2351,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       sortedTrips,
       currentUser,
       facilitiesById,
+      promoCodes,
+      pointTransactions,
+      loyaltyConfig,
       invoices,
       payments,
       expenses,
@@ -1847,6 +2394,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bulkImportExpenses,
       importJsonBackup,
       clearDemoData,
+      savePromoCode,
+      togglePromoCodeActive,
+      deletePromoCode,
+      seedDemoPromoCodes,
+      updateLoyaltyConfig,
+      rewardNotifications,
+      unseenRewardNotifications,
+      activeRewardNotification,
+      markRewardNotificationSeen,
+      queueRewardNotification,
     }),
     [
       isReady,
@@ -1861,6 +2418,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       sortedTrips,
       currentUser,
       facilitiesById,
+      promoCodes,
+      pointTransactions,
+      loyaltyConfig,
       invoices,
       payments,
       expenses,
@@ -1901,6 +2461,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bulkImportExpenses,
       importJsonBackup,
       clearDemoData,
+      savePromoCode,
+      togglePromoCodeActive,
+      deletePromoCode,
+      seedDemoPromoCodes,
+      updateLoyaltyConfig,
+      rewardNotifications,
+      unseenRewardNotifications,
+      activeRewardNotification,
+      markRewardNotificationSeen,
+      queueRewardNotification,
     ],
   );
 

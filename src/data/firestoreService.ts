@@ -7,6 +7,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -20,9 +21,10 @@ import {
   db,
   handleFirestoreError,
   isBootstrapAdminEmail,
+  isPermissionDeniedError,
   OperationType,
 } from '../lib/firebase';
-import { createSeedState } from './seed';
+import { createSeedState, SEED_PROMO_CODES } from './seed';
 import type {
   BookingSource,
   CurrencyCode,
@@ -30,10 +32,13 @@ import type {
   ExpenseRecord,
   Facility,
   InvoiceStatus,
+  LoyaltyConfig,
   PackageBooking,
   PackageItem,
   PackageStatus,
+  PointTransaction,
   PosIntakeStage,
+  PromoCode,
   RegionCode,
   ShipmentTrip,
   UserAccount,
@@ -43,8 +48,11 @@ import type {
 import {
   generateRandomAvatarSeed,
   getDeterministicAvatarIndex,
+  updateBookingStatusWithTimeline,
+  type StatusPricingConfirmation,
 } from '../utils/cargoLogic';
 import { convertToMmk, DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
+import { calculateNextBookingPointsAward, normalizeLoyaltyConfig } from '../utils/loyalty';
 import type { DemoDataBreakdown, DropSwiftBackupPayload } from '../utils/backupData';
 
 const createdAtCache = new Map<string, Timestamp>();
@@ -190,6 +198,14 @@ function mapBookingDoc(id: string, data: Record<string, unknown>): PackageBookin
     ...(data.invoiceId ? { invoiceId: String(data.invoiceId) } : {}),
     ...(data.paymentStatus ? { paymentStatus: data.paymentStatus as PackageBooking['paymentStatus'] } : {}),
     ...(data.intakeStage ? { intakeStage: data.intakeStage as PackageBooking['intakeStage'] } : {}),
+    ...(typeof data.subtotalAmount === 'number' ? { subtotalAmount: data.subtotalAmount } : { subtotalAmount: Number(data.subtotal) || 0 }),
+    ...(typeof data.tierDiscountPercent === 'number' ? { tierDiscountPercent: data.tierDiscountPercent } : {}),
+    ...(typeof data.tierDiscountAmount === 'number' ? { tierDiscountAmount: data.tierDiscountAmount } : {}),
+    ...(data.promoCodeUsed ? { promoCodeUsed: String(data.promoCodeUsed) } : {}),
+    ...(typeof data.promoDiscountAmount === 'number' ? { promoDiscountAmount: data.promoDiscountAmount } : {}),
+    ...(typeof data.finalTotalAmount === 'number' ? { finalTotalAmount: data.finalTotalAmount } : { finalTotalAmount: Number(data.totalAmount) || 0 }),
+    ...(typeof data.pointsEarned === 'number' ? { pointsEarned: data.pointsEarned } : {}),
+    ...(typeof data.pointsAwarded === 'boolean' ? { pointsAwarded: data.pointsAwarded } : {}),
   };
 }
 
@@ -215,6 +231,39 @@ function mapUserDoc(id: string, data: Record<string, unknown>): UserAccount {
       typeof data.avatarPresetIndex === 'number'
         ? data.avatarPresetIndex
         : getDeterministicAvatarIndex(avatarSeed),
+    points: typeof data.points === 'number' && Number.isFinite(data.points) ? Math.max(0, Math.floor(data.points)) : 0,
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapPromoCodeDoc(id: string, data: Record<string, unknown>): PromoCode {
+  cacheCreatedAt(`promoCodes/${id}`, data.createdAt);
+  return {
+    id,
+    code: String(data.code || '').trim().toUpperCase(),
+    description: String(data.description || ''),
+    discountType: data.discountType === 'fixed_mmk' ? 'fixed_mmk' : 'percentage',
+    value: Math.max(0, Number(data.value) || 0),
+    facilityId: data.facilityId ? String(data.facilityId) : 'ALL',
+    minOrderMmk: typeof data.minOrderMmk === 'number' ? Math.max(0, data.minOrderMmk) : 0,
+    maxUses: Math.max(0, Number(data.maxUses) || 0),
+    usedCount: Math.max(0, Number(data.usedCount) || 0),
+    expiresAt: String(data.expiresAt || '2027-12-31T23:59:59Z'),
+    isActive: data.isActive !== false,
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapPointTransactionDoc(id: string, data: Record<string, unknown>): PointTransaction {
+  return {
+    id,
+    userId: String(data.userId || ''),
+    ...(data.bookingId ? { bookingId: String(data.bookingId) } : {}),
+    ...(data.trackingCode ? { trackingCode: String(data.trackingCode) } : {}),
+    points: Number(data.points) || 0,
+    reason: String(data.reason || 'Loyalty points'),
+    type: data.type === 'adjusted' ? 'adjusted' : 'earned',
     createdAt: toIsoString(data.createdAt),
   };
 }
@@ -223,6 +272,7 @@ export function subscribePublicCatalog(callbacks: {
   onFacilities: (facilities: Facility[]) => void;
   onTrips: (trips: ShipmentTrip[]) => void;
   onGlobalFx: (customFx: Partial<Record<Exclude<CurrencyCode, 'MMK'>, number>>) => void;
+  onLoyaltyConfig?: (config: LoyaltyConfig) => void;
   onError?: (error: unknown) => void;
 }): Unsubscribe {
   const unsubs: Unsubscribe[] = [];
@@ -264,7 +314,10 @@ export function subscribePublicCatalog(callbacks: {
       doc(db, 'settings', 'global'),
       (snap) => {
         if (!snap.exists()) return;
-        const data = snap.data() as { customFxToMmk?: Record<string, unknown> };
+        const data = snap.data() as {
+          customFxToMmk?: Record<string, unknown>;
+          loyaltyConfig?: Partial<LoyaltyConfig>;
+        };
         if (data.customFxToMmk && typeof data.customFxToMmk === 'object') {
           const clean: Partial<Record<Exclude<CurrencyCode, 'MMK'>, number>> = {};
           const keys: Exclude<CurrencyCode, 'MMK'>[] = [
@@ -276,6 +329,9 @@ export function subscribePublicCatalog(callbacks: {
           }
           callbacks.onGlobalFx(clean);
         }
+        if (data.loyaltyConfig && typeof data.loyaltyConfig === 'object') {
+          callbacks.onLoyaltyConfig?.(normalizeLoyaltyConfig(data.loyaltyConfig));
+        }
       },
       (error) => {
         console.error('Settings listener error:', error);
@@ -286,6 +342,73 @@ export function subscribePublicCatalog(callbacks: {
   return () => {
     for (const unsub of unsubs) unsub();
   };
+}
+
+export function subscribePromoCodes(
+  onPromoCodes: (promos: PromoCode[]) => void,
+  onPermissionDenied?: () => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'promoCodes'), limit(150)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapPromoCodeDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.code.localeCompare(b.code));
+      onPromoCodes(list);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        onPermissionDenied?.();
+        return;
+      }
+      console.error('PromoCodes listener error:', error);
+    },
+  );
+}
+
+export function subscribePointTransactions(
+  userId: string,
+  isAdmin: boolean,
+  onTransactions: (txs: PointTransaction[]) => void,
+  onPermissionDenied?: () => void,
+): Unsubscribe {
+  const q = isAdmin
+    ? query(collection(db, 'pointTransactions'), limit(250))
+    : query(collection(db, 'pointTransactions'), where('userId', '==', userId), limit(120));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapPointTransactionDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onTransactions(list);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        onPermissionDenied?.();
+        return;
+      }
+      console.error('PointTransactions listener error:', error);
+    },
+  );
+}
+
+export function subscribeCurrentUserDoc(
+  userId: string,
+  onUser: (user: UserAccount) => void,
+): Unsubscribe {
+  const cleanId = sanitizeId(userId);
+  return onSnapshot(
+    doc(db, 'users', cleanId),
+    (snap) => {
+      if (!snap.exists()) return;
+      onUser(mapUserDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    () => {
+      // ignore transient listener error on signout
+    },
+  );
 }
 
 export function subscribeUserBookings(
@@ -449,6 +572,7 @@ export async function fetchOrCreateUserProfile(params: {
       ...(cleanPhotoUrl ? { avatarUrl: cleanPhotoUrl } : {}),
       avatarSeed,
       avatarPresetIndex: getDeterministicAvatarIndex(avatarSeed),
+      points: 0,
       createdAt: new Date().toISOString(),
     };
 
@@ -602,13 +726,129 @@ export async function saveGlobalFxDoc(
 ): Promise<void> {
   const path = 'settings/global';
   try {
-    await setDoc(doc(db, 'settings', 'global'), {
-      customFxToMmk,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'settings', 'global'),
+      {
+        customFxToMmk,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function saveLoyaltyConfigDoc(
+  loyaltyConfig: LoyaltyConfig,
+  fallbackFxToMmk: Record<Exclude<CurrencyCode, 'MMK'>, number>,
+): Promise<void> {
+  const path = 'settings/global';
+  const cleanConfig = normalizeLoyaltyConfig(loyaltyConfig);
+  try {
+    const ref = doc(db, 'settings', 'global');
+    const existingSnap = await getDoc(ref);
+    const fx =
+      existingSnap.exists() && existingSnap.data()?.customFxToMmk
+        ? existingSnap.data().customFxToMmk
+        : fallbackFxToMmk;
+    await setDoc(
+      ref,
+      {
+        customFxToMmk: fx,
+        loyaltyConfig: cleanConfig,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function upsertPromoCodeDoc(promo: PromoCode): Promise<void> {
+  const id = sanitizeId(promo.id || `promo-${Date.now()}`);
+  const path = `promoCodes/${id}`;
+  const ref = doc(db, 'promoCodes', id);
+  const exists = createdAtCache.has(path) || (await getDoc(ref)).exists();
+  const createdAt = exists ? await resolveCreatedAt('promoCodes', id) : serverTimestamp();
+
+  const cleanCode = promo.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+  const payload = stripUndefined({
+    id,
+    code: cleanCode,
+    description: (promo.description || '').trim().slice(0, 300),
+    discountType: promo.discountType === 'fixed_mmk' ? 'fixed_mmk' : 'percentage',
+    value: Math.max(0, Number(promo.value) || 0),
+    facilityId: (promo.facilityId || 'ALL').trim().slice(0, 64) || 'ALL',
+    minOrderMmk: Math.max(0, Number(promo.minOrderMmk) || 0),
+    maxUses: Math.max(0, Math.round(Number(promo.maxUses) || 0)),
+    usedCount: Math.max(0, Math.round(Number(promo.usedCount) || 0)),
+    expiresAt: (promo.expiresAt || '2027-12-31T23:59:59Z').slice(0, 40),
+    isActive: Boolean(promo.isActive),
+    createdAt,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function togglePromoCodeActiveDoc(promoId: string, nextActive: boolean): Promise<void> {
+  const id = sanitizeId(promoId);
+  const path = `promoCodes/${id}`;
+  try {
+    await updateDoc(doc(db, 'promoCodes', id), {
+      isActive: Boolean(nextActive),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePromoCodeDoc(promoId: string): Promise<void> {
+  const id = sanitizeId(promoId);
+  const path = `promoCodes/${id}`;
+  try {
+    await deleteDoc(doc(db, 'promoCodes', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function seedDemoPromoCodesDocs(): Promise<number> {
+  const batch = writeBatch(db);
+  for (const promo of SEED_PROMO_CODES) {
+    const id = sanitizeId(promo.id);
+    batch.set(
+      doc(db, 'promoCodes', id),
+      stripUndefined({
+        id,
+        code: promo.code,
+        description: promo.description,
+        discountType: promo.discountType,
+        value: promo.value,
+        facilityId: promo.facilityId || 'ALL',
+        minOrderMmk: promo.minOrderMmk || 0,
+        maxUses: promo.maxUses,
+        usedCount: promo.usedCount,
+        expiresAt: promo.expiresAt,
+        isActive: promo.isActive,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'promoCodes');
+  }
+  return SEED_PROMO_CODES.length;
 }
 
 export async function upsertTripDoc(trip: ShipmentTrip): Promise<void> {
@@ -641,9 +881,19 @@ export async function upsertTripDoc(trip: ShipmentTrip): Promise<void> {
   }
 }
 
-export async function createBookingDoc(booking: PackageBooking): Promise<void> {
+export async function createBookingDoc(
+  booking: PackageBooking,
+  promoCodeId?: string,
+): Promise<void> {
   const id = sanitizeId(booking.id);
   const path = `bookings/${id}`;
+
+  const hasDiscountOrPromo = Boolean(
+    (booking.tierDiscountPercent ?? 0) > 0 ||
+      (booking.tierDiscountAmount ?? 0) > 0 ||
+      booking.promoCodeUsed ||
+      (booking.promoDiscountAmount ?? 0) > 0,
+  );
 
   const payload = stripUndefined({
     id,
@@ -658,7 +908,13 @@ export async function createBookingDoc(booking: PackageBooking): Promise<void> {
     mmkFxRateSnapshot: booking.mmkFxRateSnapshot,
     items: booking.items.slice(0, 50),
     subtotal: booking.subtotal,
+    ...(hasDiscountOrPromo ? { subtotalAmount: booking.subtotalAmount ?? booking.subtotal } : {}),
     handlingFee: booking.handlingFee,
+    ...(hasDiscountOrPromo ? { tierDiscountPercent: booking.tierDiscountPercent ?? 0 } : {}),
+    ...(hasDiscountOrPromo ? { tierDiscountAmount: booking.tierDiscountAmount ?? 0 } : {}),
+    promoCodeUsed: booking.promoCodeUsed ? booking.promoCodeUsed.trim().toUpperCase().slice(0, 40) : undefined,
+    ...(hasDiscountOrPromo ? { promoDiscountAmount: booking.promoDiscountAmount ?? 0 } : {}),
+    ...(hasDiscountOrPromo ? { finalTotalAmount: booking.finalTotalAmount ?? booking.totalAmount } : {}),
     totalAmount: booking.totalAmount,
     totalMmkSnapshot: booking.totalMmkSnapshot,
     pricingConfirmed: false,
@@ -668,9 +924,44 @@ export async function createBookingDoc(booking: PackageBooking): Promise<void> {
     updatedAt: serverTimestamp(),
   });
 
+  if (!promoCodeId) {
+    try {
+      await setDoc(doc(db, 'bookings', id), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+    return;
+  }
+
+  const cleanPromoId = sanitizeId(promoCodeId);
   try {
-    await setDoc(doc(db, 'bookings', id), payload);
+    await runTransaction(db, async (tx) => {
+      const bookingRef = doc(db, 'bookings', id);
+      const promoRef = doc(db, 'promoCodes', cleanPromoId);
+      const promoSnap = await tx.get(promoRef);
+
+      tx.set(bookingRef, payload);
+
+      if (promoSnap.exists()) {
+        const promoData = promoSnap.data() as Record<string, unknown>;
+        const maxUses = Math.max(0, Number(promoData.maxUses) || 0);
+        const usedCount = Math.max(0, Number(promoData.usedCount) || 0);
+        if (promoData.isActive === false) {
+          throw new Error('Selected promo code is no longer active.');
+        }
+        if (maxUses > 0 && usedCount >= maxUses) {
+          throw new Error('Selected promo code has reached its usage limit.');
+        }
+        tx.update(promoRef, {
+          usedCount: usedCount + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (error) {
+    if (error instanceof Error && error.message.includes('Selected promo code')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -696,7 +987,12 @@ export async function updateBookingDoc(
           stripUndefined(item as unknown as Record<string, unknown>),
         ),
         subtotal: booking.subtotal,
+        subtotalAmount: booking.subtotalAmount ?? booking.subtotal,
         handlingFee: booking.handlingFee,
+        tierDiscountPercent: booking.tierDiscountPercent ?? 0,
+        tierDiscountAmount: booking.tierDiscountAmount ?? 0,
+        promoDiscountAmount: booking.promoDiscountAmount ?? 0,
+        finalTotalAmount: booking.finalTotalAmount ?? booking.totalAmount,
         totalAmount: booking.totalAmount,
         totalMmkSnapshot: booking.totalMmkSnapshot,
         updatedAt: serverTimestamp(),
@@ -715,9 +1011,17 @@ export async function updateBookingDoc(
         stripUndefined(item as unknown as Record<string, unknown>),
       ),
       subtotal: booking.subtotal,
+      subtotalAmount: booking.subtotalAmount ?? booking.subtotal,
       handlingFee: booking.handlingFee,
+      tierDiscountPercent: booking.tierDiscountPercent ?? 0,
+      tierDiscountAmount: booking.tierDiscountAmount ?? 0,
+      ...(booking.promoCodeUsed ? { promoCodeUsed: booking.promoCodeUsed } : {}),
+      promoDiscountAmount: booking.promoDiscountAmount ?? 0,
+      finalTotalAmount: booking.finalTotalAmount ?? booking.totalAmount,
       totalAmount: booking.totalAmount,
       totalMmkSnapshot: booking.totalMmkSnapshot,
+      ...(typeof booking.pointsEarned === 'number' ? { pointsEarned: booking.pointsEarned } : {}),
+      ...(typeof booking.pointsAwarded === 'boolean' ? { pointsAwarded: booking.pointsAwarded } : {}),
       pricingConfirmed: Boolean(booking.pricingConfirmed),
       confirmedWeightKg:
         typeof booking.confirmedWeightKg === 'number'
@@ -736,6 +1040,136 @@ export async function updateBookingDoc(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function deliverBookingWithPointsTransaction(params: {
+  booking: PackageBooking;
+  status: PackageStatus;
+  location: string;
+  note: string;
+  pricingConfirmation?: StatusPricingConfirmation;
+  loyaltyConfig?: LoyaltyConfig;
+  actorName: string;
+}): Promise<{ awardedPoints: number }> {
+  const id = sanitizeId(params.booking.id);
+  const path = `bookings/${id}`;
+  const updatedLocal = updateBookingStatusWithTimeline(
+    params.booking,
+    params.status,
+    params.location,
+    params.note,
+    new Date().toISOString(),
+    params.pricingConfirmation,
+  );
+
+  if (params.status !== 'delivered') {
+    await updateBookingDoc(updatedLocal, true);
+    return { awardedPoints: 0 };
+  }
+
+  let awardedPoints = 0;
+  try {
+    await runTransaction(db, async (tx) => {
+      const bookingRef = doc(db, 'bookings', id);
+      const isEligibleCustomer =
+        Boolean(params.booking.userId) &&
+        !params.booking.isWalkInCustomer &&
+        !params.booking.userId.startsWith('walkin') &&
+        !params.booking.userId.startsWith('walk-in');
+      const userRef = isEligibleCustomer
+        ? doc(db, 'users', sanitizeId(params.booking.userId))
+        : null;
+      const settingsRef = doc(db, 'settings', 'global');
+
+      // ALL reads first
+      const bookingSnap = await tx.get(bookingRef);
+      if (!bookingSnap.exists()) {
+        throw new Error('Booking not found.');
+      }
+      const userSnap = userRef ? await tx.get(userRef) : null;
+      const settingsSnap = await tx.get(settingsRef);
+
+      const liveData = bookingSnap.data() as Record<string, unknown>;
+      const livePointsAwarded = liveData.pointsAwarded === true;
+      const liveConfig = settingsSnap.exists() && settingsSnap.data()?.loyaltyConfig
+        ? normalizeLoyaltyConfig(settingsSnap.data().loyaltyConfig as Partial<LoyaltyConfig>)
+        : normalizeLoyaltyConfig(params.loyaltyConfig);
+
+      awardedPoints =
+        !livePointsAwarded && userSnap?.exists()
+          ? calculateNextBookingPointsAward(
+              {
+                userId: params.booking.userId,
+                pointsAwarded: livePointsAwarded,
+                isWalkInCustomer: params.booking.isWalkInCustomer,
+              },
+              liveConfig,
+            )
+          : 0;
+
+      const bookingPatch: Record<string, unknown> = {
+        items: updatedLocal.items.slice(0, 50).map((item) =>
+          stripUndefined(item as unknown as Record<string, unknown>),
+        ),
+        subtotal: updatedLocal.subtotal,
+        subtotalAmount: updatedLocal.subtotalAmount ?? updatedLocal.subtotal,
+        handlingFee: updatedLocal.handlingFee,
+        tierDiscountPercent: updatedLocal.tierDiscountPercent ?? 0,
+        tierDiscountAmount: updatedLocal.tierDiscountAmount ?? 0,
+        ...(updatedLocal.promoCodeUsed ? { promoCodeUsed: updatedLocal.promoCodeUsed } : {}),
+        promoDiscountAmount: updatedLocal.promoDiscountAmount ?? 0,
+        finalTotalAmount: updatedLocal.finalTotalAmount ?? updatedLocal.totalAmount,
+        totalAmount: updatedLocal.totalAmount,
+        totalMmkSnapshot: updatedLocal.totalMmkSnapshot,
+        pricingConfirmed: Boolean(updatedLocal.pricingConfirmed),
+        confirmedWeightKg:
+          typeof updatedLocal.confirmedWeightKg === 'number'
+            ? updatedLocal.confirmedWeightKg
+            : deleteField(),
+        confirmedAt: updatedLocal.confirmedAt ? updatedLocal.confirmedAt.slice(0, 40) : deleteField(),
+        confirmedBy: updatedLocal.confirmedBy ? updatedLocal.confirmedBy.slice(0, 120) : deleteField(),
+        status: updatedLocal.status,
+        ...(updatedLocal.intakeStage ? { intakeStage: updatedLocal.intakeStage } : {}),
+        timeline: updatedLocal.timeline.slice(0, 50).map((ev) =>
+          stripUndefined(ev as unknown as Record<string, unknown>),
+        ),
+        updatedAt: serverTimestamp(),
+      };
+
+      if (awardedPoints > 0 && userRef && userSnap?.exists()) {
+        const currentPts = Math.max(0, Math.floor(Number(userSnap.data().points) || 0));
+        bookingPatch.pointsAwarded = true;
+        bookingPatch.pointsEarned = awardedPoints;
+
+        tx.update(userRef, {
+          points: currentPts + awardedPoints,
+          updatedAt: serverTimestamp(),
+        });
+
+        const txId = sanitizeId(
+          `ptx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        );
+        tx.set(
+          doc(db, 'pointTransactions', txId),
+          stripUndefined({
+            id: txId,
+            userId: sanitizeId(params.booking.userId),
+            bookingId: id,
+            trackingCode: params.booking.trackingCode,
+            points: awardedPoints,
+            reason: `Shipment delivered (${params.booking.trackingCode}) · Confirmed by ${params.actorName}`,
+            type: 'earned',
+            createdAt: serverTimestamp(),
+          }),
+        );
+      }
+
+      tx.update(bookingRef, bookingPatch);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+  return { awardedPoints };
 }
 
 export async function deleteBookingDoc(bookingId: string): Promise<void> {

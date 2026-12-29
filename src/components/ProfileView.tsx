@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   Check,
   FileText,
   KeyRound,
   LogOut,
   MapPin,
   ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -14,22 +16,29 @@ import { useI18n } from '../i18n/translations';
 import type { PackageBooking, UserGender } from '../types/domain';
 import { formatDateTime, formatShortDate, isPricingConfirmed } from '../utils/cargoLogic';
 import { formatMoney } from '../utils/currency';
+import { computeUserTierStatus } from '../utils/loyalty';
 import { Avatar } from './Avatar';
 import { ModalPortal } from './ModalPortal';
 
 interface ProfileViewProps {
   onOpenAdmin: () => void;
   onSignedOut: () => void;
+  initialReceiptTrackingCode?: string | null;
+  onConsumeInitialReceipt?: () => void;
 }
 
 export function ProfileView({
   onOpenAdmin,
   onSignedOut,
+  initialReceiptTrackingCode,
+  onConsumeInitialReceipt,
 }: ProfileViewProps) {
   const {
     currentUser,
     state,
     facilitiesById,
+    pointTransactions,
+    loyaltyConfig,
     updateCurrentProfile,
     changePassword,
     signOut,
@@ -64,12 +73,49 @@ export function ProfileView({
     setCity(currentUser.city || countryCities[0] || '');
   }, [currentUser]);
 
+  useEffect(() => {
+    if (!initialReceiptTrackingCode || !currentUser) return;
+    const normalized = initialReceiptTrackingCode.trim().toUpperCase();
+    const matched = state.bookings.find(
+      (b) =>
+        b.userId === currentUser.id &&
+        b.trackingCode.trim().toUpperCase() === normalized,
+    );
+    if (matched) {
+      setReceiptBooking(matched);
+      onConsumeInitialReceipt?.();
+    }
+  }, [currentUser, initialReceiptTrackingCode, onConsumeInitialReceipt, state.bookings]);
+
+  useEffect(() => {
+    if (!receiptBooking) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setReceiptBooking(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [receiptBooking]);
+
   const pastOrders = useMemo(() => {
     if (!currentUser) return [];
     return state.bookings
       .filter((b) => b.userId === currentUser.id)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }, [currentUser, state.bookings]);
+
+  const userPointHistory = useMemo(() => {
+    if (!currentUser) return [];
+    return pointTransactions
+      .filter((tx) => tx.userId === currentUser.id)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [currentUser, pointTransactions]);
+
+  const tierStatus = useMemo(
+    () => computeUserTierStatus(currentUser?.points ?? 0, loyaltyConfig),
+    [currentUser?.points, loyaltyConfig],
+  );
 
   if (!currentUser) return null;
 
@@ -174,6 +220,114 @@ export function ProfileView({
                 </span>
                 <span className="font-semibold text-white/90">{genderLabel}</span>
               </div>
+            </div>
+          </section>
+
+          {/* DropSwift Loyalty Card & Points History */}
+          <section
+            data-testid="profile-loyalty-card"
+            className="overflow-hidden rounded-[24px] border border-[#1B365D]/15 bg-white shadow-[0_6px_20px_rgba(27,54,93,0.06)] dark:border-sky-300/15 dark:bg-[#0D2134]"
+          >
+            <div className="border-b border-slate-100 bg-gradient-to-br from-[#1B365D]/5 via-white to-[#0A7EA4]/10 p-5 dark:border-sky-300/10 dark:from-[#102942] dark:via-[#0D2134] dark:to-[#0A2F4B]">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0A7EA4] dark:text-[#7DD3FC]">
+                    <Award className="h-4 w-4 text-[#F26430] dark:text-[#FF8C3B]" aria-hidden="true" />
+                    {t('loyaltyTitle')}
+                  </p>
+                  <div className="mt-1.5 flex items-baseline gap-1.5">
+                    <span className="font-mono text-3xl font-extrabold text-[#1B365D] tabular-nums dark:text-white">
+                      {tierStatus.points.toLocaleString('en-US')}
+                    </span>
+                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      {t('loyaltyPointsUnit')}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-extrabold ${
+                      tierStatus.tier === 'VIP'
+                        ? 'bg-[#F26430] text-white'
+                        : tierStatus.tier === 'Gold'
+                          ? 'bg-amber-500 text-white'
+                          : tierStatus.tier === 'Silver'
+                            ? 'bg-slate-600 text-white dark:bg-slate-500'
+                            : 'border border-[#1B365D]/20 bg-white text-[#1B365D] dark:border-sky-300/25 dark:bg-[#091A2A] dark:text-sky-200'
+                    }`}
+                  >
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    {tierStatus.tier}
+                  </span>
+                  <p className="mt-1 font-mono text-[11px] font-bold text-[#0A7EA4] tabular-nums dark:text-sky-300">
+                    {t('loyaltyDiscountLabel', { percent: tierStatus.discountPercent })}
+                  </p>
+                </div>
+              </div>
+
+              {/* Tier Progress Bar */}
+              <div className="mt-4">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <span>{tierStatus.tier}</span>
+                  <span className="font-mono tabular-nums text-[#1B365D] dark:text-sky-200">
+                    {tierStatus.nextTier
+                      ? t('loyaltyToNextTier', {
+                          points: tierStatus.pointsToNextTier,
+                          tier: tierStatus.nextTier,
+                        })
+                      : t('loyaltyMaxTierReached')}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#1B365D] via-[#0A7EA4] to-[#F26430] transition-all duration-300"
+                    style={{ width: `${tierStatus.progressPercent}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Point History Log */}
+            <div className="p-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  {t('loyaltyPointsHistory')}
+                </h2>
+                <span className="font-mono text-[11px] font-semibold text-[#0A7EA4] tabular-nums dark:text-sky-300">
+                  {userPointHistory.length}
+                </span>
+              </div>
+
+              {userPointHistory.length === 0 ? (
+                <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+                  {t('loyaltyNoPointsYet')}
+                </p>
+              ) : (
+                <ul className="mt-2.5 max-h-52 divide-y divide-slate-100 overflow-y-auto pr-1 dark:divide-slate-800">
+                  {userPointHistory.map((tx) => (
+                    <li key={tx.id} className="flex items-start justify-between gap-2.5 py-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                          {tx.reason}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
+                          {tx.trackingCode ? `${tx.trackingCode} · ` : ''}
+                          {formatShortDate(tx.createdAt)}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 font-mono text-xs font-extrabold tabular-nums ${
+                          tx.points >= 0
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {tx.points >= 0 ? `+${tx.points}` : tx.points} {t('loyaltyPointsUnit')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </section>
 
@@ -583,10 +737,37 @@ export function ProfileView({
                       </span>
                     </div>
                   )}
+                  <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                    <span>{t('subtotalLabel')}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(receiptBooking.subtotalAmount ?? receiptBooking.subtotal, receiptBooking.currency)}
+                    </span>
+                  </div>
+                  {(receiptBooking.tierDiscountAmount ?? 0) > 0 && (
+                    <div className="flex justify-between text-[#0A7EA4] dark:text-sky-300">
+                      <span>
+                        {t('tierDiscountLine', {
+                          tier: 'Member',
+                          percent: receiptBooking.tierDiscountPercent ?? 0,
+                        })}
+                      </span>
+                      <span className="font-mono font-bold tabular-nums">
+                        -{formatMoney(receiptBooking.tierDiscountAmount ?? 0, receiptBooking.currency)}
+                      </span>
+                    </div>
+                  )}
+                  {receiptBooking.promoCodeUsed && (receiptBooking.promoDiscountAmount ?? 0) > 0 && (
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                      <span>{t('promoDiscountLine', { code: receiptBooking.promoCodeUsed })}</span>
+                      <span className="font-mono font-bold tabular-nums">
+                        -{formatMoney(receiptBooking.promoDiscountAmount ?? 0, receiptBooking.currency)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-1 text-sm font-extrabold text-[#0B3C5D] dark:text-white">
                     <span>{t('confirmedDueLabel')}</span>
                     <span className="font-mono text-[#F26430] tabular-nums dark:text-[#FF8C3B]">
-                      {formatMoney(receiptBooking.totalAmount, receiptBooking.currency)}
+                      {formatMoney(receiptBooking.finalTotalAmount ?? receiptBooking.totalAmount, receiptBooking.currency)}
                     </span>
                   </div>
                   {receiptBooking.currency !== 'MMK' && (
@@ -597,11 +778,46 @@ export function ProfileView({
                       </span>
                     </div>
                   )}
+                  {receiptBooking.pointsAwarded && (receiptBooking.pointsEarned ?? 0) > 0 && (
+                    <div className="flex justify-between pt-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <span>{t('pointsEarnedLabel')}</span>
+                      <span className="font-mono tabular-nums">
+                        +{receiptBooking.pointsEarned} {t('loyaltyPointsUnit')}
+                      </span>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 p-2.5 text-[11px] text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/30 dark:text-amber-200">
-                  <p className="font-bold">{t('awaitingWeightPriceTitle')}</p>
-                  <p className="mt-0.5">{t('awaitingWeightPriceBody')}</p>
+                <div className="space-y-2">
+                  {((receiptBooking.tierDiscountAmount ?? 0) > 0 || receiptBooking.promoCodeUsed) && (
+                    <div className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[11px] dark:border-slate-700 dark:bg-[#091A2A]">
+                      {(receiptBooking.tierDiscountAmount ?? 0) > 0 && (
+                        <div className="flex justify-between text-[#0A7EA4] dark:text-sky-300">
+                          <span>
+                            {t('tierDiscountLine', {
+                              tier: 'Member',
+                              percent: receiptBooking.tierDiscountPercent ?? 0,
+                            })}
+                          </span>
+                          <span className="font-mono font-bold tabular-nums">
+                            -{formatMoney(receiptBooking.tierDiscountAmount ?? 0, receiptBooking.currency)}
+                          </span>
+                        </div>
+                      )}
+                      {receiptBooking.promoCodeUsed && (
+                        <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                          <span>{t('promoDiscountLine', { code: receiptBooking.promoCodeUsed })}</span>
+                          <span className="font-mono font-bold tabular-nums">
+                            -{formatMoney(receiptBooking.promoDiscountAmount ?? 0, receiptBooking.currency)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 p-2.5 text-[11px] text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/30 dark:text-amber-200">
+                    <p className="font-bold">{t('awaitingWeightPriceTitle')}</p>
+                    <p className="mt-0.5">{t('awaitingWeightPriceBody')}</p>
+                  </div>
                 </div>
               )}
 

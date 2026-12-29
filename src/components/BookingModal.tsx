@@ -1,10 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Scale, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Award, CheckCircle2, Plus, Scale, Tag, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useI18n } from '../i18n/translations';
-import type { Facility, PackageItem, ShipmentTrip } from '../types/domain';
-import { calculatePackageItemLineTotal, formatShortDate } from '../utils/cargoLogic';
-import { formatMoney } from '../utils/currency';
+import type { Facility, PackageItem, PromoCode, ShipmentTrip } from '../types/domain';
+import {
+  calculateBookingTotals,
+  calculatePackageItemLineTotal,
+  formatShortDate,
+} from '../utils/cargoLogic';
+import { formatMoney, formatPricePair, getEffectiveFxRate } from '../utils/currency';
+import {
+  calculateBookingDiscounts,
+  computeUserTierStatus,
+  validatePromoCode,
+} from '../utils/loyalty';
 import { CountryFlag } from './CountryFlag';
 import { ModalPortal } from './ModalPortal';
 
@@ -16,6 +25,7 @@ interface BookingModalProps {
     quantity: number;
     description?: string;
   }>;
+  initialPromoCode?: string;
   onClose: () => void;
   onBooked: (trackingCode: string) => void;
 }
@@ -31,10 +41,11 @@ export function BookingModal({
   trip,
   facility,
   initialDraftItems,
+  initialPromoCode,
   onClose,
   onBooked,
 }: BookingModalProps) {
-  const { currentUser, createBooking } = useApp();
+  const { currentUser, state, promoCodes, loyaltyConfig, createBooking } = useApp();
   const { t } = useI18n();
 
   const [recipientName, setRecipientName] = useState(currentUser?.name || '');
@@ -61,6 +72,10 @@ export function BookingModal({
       },
     ];
   });
+
+  const [promoInput, setPromoInput] = useState(() => (initialPromoCode || '').trim().toUpperCase());
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -86,7 +101,100 @@ export function BookingModal({
     return result;
   }, [lines, trip]);
 
+  const tierStatus = useMemo(
+    () => computeUserTierStatus(currentUser?.points ?? 0, loyaltyConfig),
+    [currentUser?.points, loyaltyConfig],
+  );
+
+  const effectiveFx = facility
+    ? getEffectiveFxRate(facility.currency, state.settings.customFxToMmk, facility.mmkFxRate)
+    : 1;
+
+  const rawTotals = useMemo(
+    () =>
+      facility
+        ? calculateBookingTotals(computedItems, facility.currency, effectiveFx)
+        : { subtotal: 0, handlingFee: 0, totalAmount: 0, totalMmkSnapshot: 0 },
+    [computedItems, effectiveFx, facility],
+  );
+
+  // Auto-apply initialPromoCode if provided from AI assistant draft
+  useEffect(() => {
+    if (!initialPromoCode || !facility) return;
+    const res = validatePromoCode({
+      promoCodes,
+      codeInput: initialPromoCode,
+      facilityId: facility.id,
+      subtotalMmk: rawTotals.totalMmkSnapshot,
+    });
+    if (res.valid) {
+      setAppliedPromoCode(res.promo.code);
+      setPromoError(null);
+    } else {
+      setAppliedPromoCode(null);
+      setPromoError(res.reason);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPromoCode, facility?.id]);
+
+  // Keep applied promo validated when cart items or promos update
+  const appliedPromo: PromoCode | null = useMemo(() => {
+    if (!appliedPromoCode || !facility) return null;
+    const res = validatePromoCode({
+      promoCodes,
+      codeInput: appliedPromoCode,
+      facilityId: facility.id,
+      subtotalMmk: rawTotals.totalMmkSnapshot,
+    });
+    return res.valid ? res.promo : null;
+  }, [appliedPromoCode, facility, promoCodes, rawTotals.totalMmkSnapshot]);
+
+  useEffect(() => {
+    if (!appliedPromoCode || !facility) return;
+    const res = validatePromoCode({
+      promoCodes,
+      codeInput: appliedPromoCode,
+      facilityId: facility.id,
+      subtotalMmk: rawTotals.totalMmkSnapshot,
+    });
+    if (!res.valid) {
+      setPromoError(res.reason);
+      setAppliedPromoCode(null);
+    }
+  }, [appliedPromoCode, facility, promoCodes, rawTotals.totalMmkSnapshot]);
+
+  const discountCalc = useMemo(
+    () =>
+      facility
+        ? calculateBookingDiscounts({
+            subtotal: rawTotals.subtotal,
+            handlingFee: 0,
+            currency: facility.currency,
+            fxRateToMmk: effectiveFx,
+            tierDiscountPercent: tierStatus.discountPercent,
+            promo: appliedPromo,
+          })
+        : {
+            subtotalAmount: 0,
+            handlingFee: 0,
+            tierDiscountPercent: 0,
+            tierDiscountAmount: 0,
+            afterTierAmount: 0,
+            promoDiscountAmount: 0,
+            finalTotalAmount: 0,
+            finalTotalMmk: 0,
+          },
+    [appliedPromo, effectiveFx, facility, rawTotals.subtotal, tierStatus.discountPercent],
+  );
+
   if (!trip || !facility) return null;
+
+  const finalPricePair = formatPricePair(
+    discountCalc.finalTotalAmount,
+    facility.currency,
+    effectiveFx,
+    state.settings,
+  );
 
   const addLine = () => {
     setLines((prev) => [
@@ -106,6 +214,30 @@ export function BookingModal({
 
   const updateLine = (key: string, patch: Partial<DraftLine>) => {
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  };
+
+  const handleApplyPromo = () => {
+    setPromoError(null);
+    const res = validatePromoCode({
+      promoCodes,
+      codeInput: promoInput,
+      facilityId: facility.id,
+      subtotalMmk: rawTotals.totalMmkSnapshot,
+    });
+    if (!res.valid) {
+      setAppliedPromoCode(null);
+      setPromoError(res.reason);
+      return;
+    }
+    setPromoInput(res.promo.code);
+    setAppliedPromoCode(res.promo.code);
+    setPromoError(null);
+  };
+
+  const handleRemovePromo = () => {
+    setAppliedPromoCode(null);
+    setPromoInput('');
+    setPromoError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -135,6 +267,7 @@ export function BookingModal({
         recipientPhone,
         deliveryNotes,
         items: computedItems,
+        promoCode: appliedPromo?.code,
       });
       if (!res.ok || !res.booking) {
         setError(res.error || t('errSaveBooking'));
@@ -161,7 +294,7 @@ export function BookingModal({
         <div className="shrink-0 border-b border-slate-100 px-5 py-4 dark:border-sky-300/10">
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200 dark:bg-slate-600 sm:hidden" aria-hidden="true" />
           <div className="flex items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <p className="flex items-center gap-1.5 font-mono text-xs font-medium text-[#0B3C5D] tabular-nums dark:text-[#7DD3FC]">
                 <CountryFlag region={facility.region} className="h-3.5 w-5" />
                 {trip.tripCode} · {t('departsPrefix')} {formatShortDate(trip.departureDate)}
@@ -169,6 +302,13 @@ export function BookingModal({
               <h2 id="booking-modal-title" className="mt-0.5 text-lg font-bold text-slate-900 dark:text-slate-100">
                 {t('bookingModalTitle', { origin: trip.originCity, destination: trip.destinationCity })}
               </h2>
+              {/* User Tier Discount Indicator */}
+              <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-[#1B365D]/15 bg-[#E9F5FA]/70 px-2 py-0.5 text-[11px] font-bold text-[#1B365D] tabular-nums dark:border-sky-300/20 dark:bg-[#112A42] dark:text-[#7DD3FC]">
+                <Award className="h-3.5 w-3.5 shrink-0 text-[#F26430] dark:text-[#FF8C3B]" aria-hidden="true" />
+                <span>
+                  {tierStatus.tier} · {t('loyaltyDiscountLabel', { percent: tierStatus.discountPercent })}
+                </span>
+              </div>
             </div>
             <button
               type="button"
@@ -282,8 +422,16 @@ export function BookingModal({
                             ? `${t('minChargePrefix')} ${formatMoney(selectedRate.minCharge, facility.currency)}`
                             : selectedRate?.note || t('standardAirCargo')}
                         </span>
-                        <span className="font-medium text-amber-700 dark:text-amber-300">
-                          {t('confirmedAtHubLabel')}
+                        <span className="font-mono font-semibold text-[#1B365D] tabular-nums dark:text-[#7DD3FC]">
+                          {selectedRate
+                            ? formatMoney(
+                                calculatePackageItemLineTotal(
+                                  selectedRate,
+                                  Math.max(0, parseFloat(line.quantity) || 0),
+                                ),
+                                facility.currency,
+                              )
+                            : ''}
                         </span>
                       </div>
                     </div>
@@ -350,15 +498,128 @@ export function BookingModal({
               </div>
             </section>
 
-            {/* Weight & Price Confirmation Notice (No due price shown at booking) */}
-            <section className="flex items-start gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/75 p-3.5 text-xs dark:border-amber-500/25 dark:bg-amber-950/30">
-              <Scale className="mt-0.5 h-4.5 w-4.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
-              <div>
-                <p className="font-bold text-amber-900 dark:text-amber-200">
-                  {t('bookingNoPriceTitle')}
+            {/* Promo Code Input & Instant Validation */}
+            <section className="space-y-2 border-t border-slate-100 pt-4 dark:border-sky-300/10">
+              <label
+                htmlFor="book-promo-code"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
+                <Tag className="h-3.5 w-3.5 text-[#F26430] dark:text-[#FF8C3B]" aria-hidden="true" />
+                {t('promoCodeLabel')}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="book-promo-code"
+                  type="text"
+                  value={promoInput}
+                  onChange={(e) => {
+                    setPromoInput(e.target.value.toUpperCase());
+                    if (promoError) setPromoError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleApplyPromo();
+                    }
+                  }}
+                  placeholder={t('promoCodePlaceholder')}
+                  className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm uppercase text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:border-[#1B365D] focus:outline-none dark:border-sky-300/20 dark:bg-[#0A1A2A] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[#38BDF8]"
+                />
+                {appliedPromo ? (
+                  <button
+                    type="button"
+                    onClick={handleRemovePromo}
+                    className="pressable shrink-0 whitespace-nowrap rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-sky-300/20 dark:bg-[#112A42] dark:text-slate-200 dark:hover:bg-white/10"
+                  >
+                    {t('removePromoBtn')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleApplyPromo}
+                    className="pressable shrink-0 whitespace-nowrap rounded-xl bg-[#1B365D] px-4 text-xs font-bold text-white hover:bg-[#0B3C5D] dark:bg-[#0A7EA4] dark:hover:bg-[#086788]"
+                  >
+                    {t('applyPromoBtn')}
+                  </button>
+                )}
+              </div>
+
+              {appliedPromo && (
+                <p
+                  role="status"
+                  className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 dark:border-emerald-700/40 dark:bg-emerald-950/45 dark:text-emerald-200"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {t('promoAppliedBadge', { code: appliedPromo.code })} — {appliedPromo.description}
+                  </span>
                 </p>
-                <p className="mt-0.5 leading-relaxed text-amber-900/85 dark:text-amber-100/85">
-                  {t('bookingNoPriceBody')}
+              )}
+
+              {promoError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-950/45 dark:text-red-300"
+                >
+                  {promoError}
+                </p>
+              )}
+            </section>
+
+            {/* Crystal-Clear Itemized Fee Breakdown + Hub Confirmation Note */}
+            <section className="space-y-2.5 rounded-2xl border border-[#1B365D]/15 bg-[#F8FBFD] p-4 text-xs dark:border-sky-300/20 dark:bg-[#091A2A]">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>{t('subtotalLabel')} ({facility.currency})</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {formatMoney(discountCalc.subtotalAmount, facility.currency)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-[#0A7EA4] dark:text-sky-300">
+                  <span>
+                    {t('tierDiscountLine', {
+                      tier: tierStatus.tier,
+                      percent: discountCalc.tierDiscountPercent,
+                    })}
+                  </span>
+                  <span className="font-mono font-bold tabular-nums">
+                    {discountCalc.tierDiscountAmount > 0
+                      ? `-${formatMoney(discountCalc.tierDiscountAmount, facility.currency)}`
+                      : formatMoney(0, facility.currency)}
+                  </span>
+                </div>
+
+                {discountCalc.promoCodeUsed && (
+                  <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-300">
+                    <span>{t('promoDiscountLine', { code: discountCalc.promoCodeUsed })}</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      -{formatMoney(discountCalc.promoDiscountAmount, facility.currency)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex items-baseline justify-between border-t border-slate-200/80 pt-2.5 dark:border-sky-300/15">
+                  <span className="text-sm font-extrabold text-[#1B365D] dark:text-white">
+                    {t('estimatedTotal')} ({facility.currency})
+                  </span>
+                  <div className="text-right">
+                    <p className="font-mono text-base font-extrabold tabular-nums text-[#F26430] dark:text-[#FF8C3B]">
+                      {finalPricePair.primary}
+                    </p>
+                    {finalPricePair.mmkEquivalent && (
+                      <p className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                        {finalPricePair.mmkEquivalent}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50/75 p-2.5 text-[11px] dark:border-amber-500/25 dark:bg-amber-950/30">
+                <Scale className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                <p className="leading-relaxed text-amber-900/90 dark:text-amber-100/85">
+                  {t('estimatedEstimateNote')}
                 </p>
               </div>
             </section>
@@ -388,3 +649,4 @@ export function BookingModal({
     </ModalPortal>
   );
 }
+

@@ -5,6 +5,19 @@ import App from './App.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    const key = 'dropswift_preload_reloaded';
+    try {
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        event.preventDefault();
+        window.location.reload();
+      }
+    } catch {
+      // ignore storage errors
+    }
+  });
+
   if (import.meta.env.PROD) {
     const updateSW = registerSW({
       immediate: true,

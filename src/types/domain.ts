@@ -317,6 +317,15 @@ export interface PackageBooking {
   invoiceId?: string;
   paymentStatus?: InvoiceStatus;
   intakeStage?: PosIntakeStage;
+  // Loyalty & Promo Discounts
+  subtotalAmount?: number;
+  tierDiscountPercent?: number;
+  tierDiscountAmount?: number;
+  promoCodeUsed?: string;
+  promoDiscountAmount?: number;
+  finalTotalAmount?: number;
+  pointsEarned?: number;
+  pointsAwarded?: boolean;
 }
 
 export interface UserAccount {
@@ -333,7 +342,63 @@ export interface UserAccount {
   avatarUrl?: string; // Google photo URL or legacy avatar URL
   avatarSeed: string; // random immutable DiceBear seed
   avatarPresetIndex?: number; // legacy fallback pattern index
+  points?: number;
   createdAt: string;
+}
+
+export type LoyaltyTierName = 'Standard' | 'Silver' | 'Gold' | 'VIP';
+
+export interface LoyaltyTierConfig {
+  tier: LoyaltyTierName;
+  minPoints: number;
+  discountPercent: number;
+}
+
+export interface LoyaltyConfig {
+  pointsPerDelivery: number;
+  tiers: LoyaltyTierConfig[];
+}
+
+export type PromoDiscountType = 'percentage' | 'fixed_mmk';
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  description: string;
+  discountType: PromoDiscountType;
+  value: number;
+  facilityId?: string | 'ALL';
+  minOrderMmk?: number;
+  maxUses: number;
+  usedCount: number;
+  expiresAt: string;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PointTransaction {
+  id: string;
+  userId: string;
+  bookingId?: string;
+  trackingCode?: string;
+  points: number;
+  reason: string;
+  type: 'earned' | 'adjusted';
+  createdAt: string;
+}
+
+export interface RewardNotification {
+  id: string;
+  userId: string;
+  trackingCode: string;
+  bookingId?: string;
+  routeSummary?: string;
+  pointsEarned: number;
+  totalPoints: number;
+  tierName: LoyaltyTierName;
+  completedAt: string;
+  seen: boolean;
 }
 
 export type AppLanguage = 'en' | 'my';
@@ -343,6 +408,7 @@ export interface AppSettings {
   showMmkEquivalent: boolean;
   displayCurrency: 'NATIVE' | CurrencyCode;
   customFxToMmk: Record<Exclude<CurrencyCode, 'MMK'>, number>;
+  loyaltyConfig?: LoyaltyConfig;
   language: AppLanguage;
   theme: AppTheme;
 }
@@ -353,6 +419,8 @@ export interface AppDataState {
   bookings: PackageBooking[];
   users: UserAccount[];
   settings: AppSettings;
+  promoCodes?: PromoCode[];
+  pointTransactions?: PointTransaction[];
 }
 
 export interface CargoRepository {

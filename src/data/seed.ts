@@ -1,5 +1,14 @@
-import type { AppDataState, Facility, PackageBooking, ShipmentTrip, UserAccount } from '../types/domain';
+import type {
+  AppDataState,
+  Facility,
+  PackageBooking,
+  PointTransaction,
+  PromoCode,
+  ShipmentTrip,
+  UserAccount,
+} from '../types/domain';
 import { getDeterministicAvatarIndex } from '../utils/cargoLogic';
+import { DEFAULT_LOYALTY_CONFIG } from '../utils/loyalty';
 
 export const GOOGLE_DEMO_AVATAR_PATH = '/src/assets/images/google_demo_avatar_1797959024235.jpg';
 export const CARGO_HUB_BANNER_PATH = '/src/assets/images/cargo_hub_banner_1797959025268.jpg';
@@ -374,6 +383,7 @@ const SEED_USERS: UserAccount[] = [
     authProvider: 'email',
     avatarSeed: 'HtetAung-DS-7491',
     avatarPresetIndex: getDeterministicAvatarIndex('user@dropswift.co'),
+    points: 65,
     createdAt: '2026-10-12T08:00:00Z',
   },
   {
@@ -389,7 +399,74 @@ const SEED_USERS: UserAccount[] = [
     authProvider: 'email',
     avatarSeed: 'KhinMyat-Ops-3182',
     avatarPresetIndex: 2,
+    points: 0,
     createdAt: '2026-09-01T08:00:00Z',
+  },
+];
+
+export const SEED_PROMO_CODES: PromoCode[] = [
+  {
+    id: 'promo-welcome10',
+    code: 'WELCOME10',
+    description: '10% off shipping subtotal on any international route',
+    discountType: 'percentage',
+    value: 10,
+    facilityId: 'ALL',
+    minOrderMmk: 0,
+    maxUses: 200,
+    usedCount: 14,
+    expiresAt: '2027-12-31T23:59:59Z',
+    isActive: true,
+    createdAt: '2026-10-01T00:00:00Z',
+  },
+  {
+    id: 'promo-bkk5off',
+    code: 'BKK5OFF',
+    description: '5% extra savings on Bangkok Suvarnabhumi Hub shipments',
+    discountType: 'percentage',
+    value: 5,
+    facilityId: 'fac-th',
+    minOrderMmk: 0,
+    maxUses: 100,
+    usedCount: 22,
+    expiresAt: '2027-06-30T23:59:59Z',
+    isActive: true,
+    createdAt: '2026-10-15T00:00:00Z',
+  },
+  {
+    id: 'promo-save5000',
+    code: 'SAVE5000',
+    description: '5,000 MMK instant credit on orders over 100,000 MMK',
+    discountType: 'fixed_mmk',
+    value: 5000,
+    facilityId: 'ALL',
+    minOrderMmk: 100000,
+    maxUses: 80,
+    usedCount: 9,
+    expiresAt: '2027-09-30T23:59:59Z',
+    isActive: true,
+    createdAt: '2026-11-01T00:00:00Z',
+  },
+];
+
+export const SEED_POINT_TRANSACTIONS: PointTransaction[] = [
+  {
+    id: 'ptx-demo-1',
+    userId: 'user-demo-1',
+    bookingId: 'pkg-104',
+    trackingCode: 'DS-TYO261-0104',
+    points: 10,
+    reason: 'Shipment delivered (DS-TYO261-0104)',
+    type: 'earned',
+    createdAt: '2026-12-06T09:45:00Z',
+  },
+  {
+    id: 'ptx-demo-2',
+    userId: 'user-demo-1',
+    points: 55,
+    reason: 'Loyalty opening balance from past completed shipments',
+    type: 'earned',
+    createdAt: '2026-11-20T10:00:00Z',
   },
 ];
 
@@ -580,9 +657,16 @@ const SEED_BOOKINGS: PackageBooking[] = [
       },
     ],
     subtotal: 4200,
+    subtotalAmount: 4200,
     handlingFee: 400,
+    tierDiscountPercent: 0,
+    tierDiscountAmount: 0,
+    promoDiscountAmount: 0,
+    finalTotalAmount: 4600,
     totalAmount: 4600,
     totalMmkSnapshot: 135700,
+    pointsEarned: 10,
+    pointsAwarded: true,
     pricingConfirmed: true,
     confirmedWeightKg: 2.0,
     confirmedAt: '2026-11-30T08:00:00Z',
@@ -682,6 +766,8 @@ export function createSeedState(): AppDataState {
       timeline: b.timeline.map((e) => ({ ...e })),
     })),
     users: SEED_USERS.map((u) => ({ ...u })),
+    promoCodes: SEED_PROMO_CODES.map((p) => ({ ...p })),
+    pointTransactions: SEED_POINT_TRANSACTIONS.map((tx) => ({ ...tx })),
     settings: {
       showMmkEquivalent: false,
       displayCurrency: 'NATIVE',
@@ -695,6 +781,10 @@ export function createSeedState(): AppDataState {
         SGD: 3320,
         CNY: 615,
         THB: 130,
+      },
+      loyaltyConfig: {
+        pointsPerDelivery: DEFAULT_LOYALTY_CONFIG.pointsPerDelivery,
+        tiers: DEFAULT_LOYALTY_CONFIG.tiers.map((t) => ({ ...t })),
       },
     },
   };

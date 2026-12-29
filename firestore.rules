@@ -175,6 +175,9 @@ service cloud.firestore {
           'customerEmail', 'customerAddress', 'declaredValue',
           'dimensionsCm', 'volumetricWeightKg', 'addOns', 'adminNotes',
           'invoiceId', 'paymentStatus', 'intakeStage',
+          'subtotalAmount', 'tierDiscountPercent', 'tierDiscountAmount',
+          'promoCodeUsed', 'promoDiscountAmount', 'finalTotalAmount',
+          'pointsEarned', 'pointsAwarded',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -212,6 +215,14 @@ service cloud.firestore {
         && isOptionalString(data, 'invoiceId', 128)
         && (!('paymentStatus' in data) || isInvoiceStatus(data.paymentStatus))
         && (!('intakeStage' in data) || isPosIntakeStage(data.intakeStage))
+        && isOptionalNumber(data, 'subtotalAmount')
+        && isOptionalNumber(data, 'tierDiscountPercent')
+        && isOptionalNumber(data, 'tierDiscountAmount')
+        && isOptionalString(data, 'promoCodeUsed', 40)
+        && isOptionalNumber(data, 'promoDiscountAmount')
+        && isOptionalNumber(data, 'finalTotalAmount')
+        && isOptionalNumber(data, 'pointsEarned')
+        && isOptionalBool(data, 'pointsAwarded')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -224,7 +235,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'name', 'email', 'phone', 'gender', 'country', 'city',
           'role', 'authProvider', 'avatarUrl', 'avatarSeed', 'avatarPresetIndex',
-          'createdAt', 'updatedAt'
+          'points', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -238,6 +249,7 @@ service cloud.firestore {
         && isOptionalString(data, 'avatarUrl', 600)
         && data.avatarSeed is string && data.avatarSeed.size() >= 1 && data.avatarSeed.size() <= 80
         && isOptionalNumber(data, 'avatarPresetIndex')
+        && isOptionalNumber(data, 'points')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -253,9 +265,51 @@ service cloud.firestore {
 
     function isValidGlobalSettings(data) {
       return data.keys().hasAll(['customFxToMmk', 'updatedAt'])
-        && data.keys().hasOnly(['customFxToMmk', 'updatedAt'])
+        && data.keys().hasOnly(['customFxToMmk', 'loyaltyConfig', 'updatedAt'])
         && data.customFxToMmk is map
+        && (!('loyaltyConfig' in data) || data.loyaltyConfig is map)
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPromoCode(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'discountType', 'value', 'maxUses',
+          'usedCount', 'expiresAt', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'description', 'discountType', 'value', 'facilityId',
+          'minOrderMmk', 'maxUses', 'usedCount', 'expiresAt', 'isActive',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 32
+        && data.code.matches('^[A-Z0-9_\\-]+$')
+        && isOptionalString(data, 'description', 300)
+        && data.discountType in ['percentage', 'fixed_mmk']
+        && data.value is number && data.value >= 0
+        && isOptionalString(data, 'facilityId', 64)
+        && isOptionalNumber(data, 'minOrderMmk')
+        && data.maxUses is number && data.maxUses >= 0
+        && data.usedCount is number && data.usedCount >= 0
+        && data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPointTransaction(data) {
+      return data.keys().hasAll(['id', 'userId', 'points', 'reason', 'type', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'bookingId', 'trackingCode', 'points', 'reason', 'type', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && isOptionalString(data, 'bookingId', 128)
+        && isOptionalString(data, 'trackingCode', 40)
+        && data.points is number
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300
+        && data.type in ['earned', 'adjusted']
+        && data.createdAt is timestamp;
     }
 
     function isValidCounter(data) {
@@ -527,7 +581,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (userId == request.auth.uid && incoming().role == 'user')
+          (userId == request.auth.uid && incoming().role == 'user' && (!('points' in incoming()) || incoming().points == 0))
           || (userId == request.auth.uid && incoming().role == 'admin' && isBootstrapAdmin())
           || isAdmin()
         );
@@ -582,6 +636,8 @@ service cloud.firestore {
             && !('invoiceId' in incoming())
             && !('paymentStatus' in incoming())
             && !('intakeStage' in incoming())
+            && (!('pointsAwarded' in incoming()) || incoming().pointsAwarded == false)
+            && (!('pointsEarned' in incoming()) || incoming().pointsEarned == 0)
             && (!('bookingSource' in incoming()) || incoming().bookingSource == 'app')
           )
         );
@@ -599,8 +655,9 @@ service cloud.firestore {
             && incoming().pricingConfirmed == false
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'recipientName', 'recipientPhone', 'deliveryNotes',
-              'items', 'subtotal', 'handlingFee', 'totalAmount',
-              'totalMmkSnapshot', 'updatedAt'
+              'items', 'subtotal', 'subtotalAmount', 'handlingFee',
+              'tierDiscountPercent', 'tierDiscountAmount', 'promoDiscountAmount',
+              'finalTotalAmount', 'totalAmount', 'totalMmkSnapshot', 'updatedAt'
             ])
           )
         );
@@ -711,6 +768,48 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming())
         && incoming().id == logId
         && incoming().actorAdminId == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update, delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Promo Codes (Public Read; Admin CRUD; Atomic Redemption Counter)
+    // ────────────────────────────────────────────────────────────────────
+    match /promoCodes/{promoId} {
+      allow get: if isValidId(promoId);
+      allow list: if true;
+      allow create: if isSignedIn() && isValidId(promoId) && isValidPromoCode(incoming())
+        && incoming().id == promoId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(promoId) && isValidPromoCode(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt'])
+            && incoming().usedCount == existing().usedCount + 1
+            && existing().isActive == true
+            && (existing().maxUses == 0 || existing().usedCount < existing().maxUses)
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(promoId) && isAdmin();
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Loyalty Point Transactions (Owner Read & Admin Read/Create Only)
+    // ────────────────────────────────────────────────────────────────────
+    match /pointTransactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId)
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(txId) && isValidPointTransaction(incoming())
+        && incoming().id == txId
         && incoming().createdAt == request.time
         && isAdmin();
       allow update, delete: if false;
