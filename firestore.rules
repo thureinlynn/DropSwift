@@ -32,7 +32,9 @@ service cloud.firestore {
 
     function isBootstrapAdmin() {
       return isVerified()
-        && request.auth.token.email in ['netcross.mm@gmail.com', 'thureinlynn.mm@gmail.com'];
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in ['netcross.mm@gmail.com', 'thureinlynn.mm@gmail.com'];
     }
 
     function isAdmin() {
@@ -585,20 +587,41 @@ service cloud.firestore {
           || (userId == request.auth.uid && incoming().role == 'admin' && isBootstrapAdmin())
           || isAdmin()
         );
-      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming())
-        && incoming().id == existing().id
-        && incoming().email == existing().email
-        && incoming().authProvider == existing().authProvider
-        && incoming().createdAt == existing().createdAt
+      allow update: if isSignedIn() && isValidId(userId)
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          (
+            isAdmin()
+            && incoming().id == existing().id
+            && incoming().email == existing().email
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['points', 'updatedAt'])
+                && incoming().points is number
+                && incoming().points >= 0
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+                && incoming().role in ['user', 'admin']
+              )
+            )
+          )
           || (
-            userId == request.auth.uid
-            && incoming().role == existing().role
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'phone', 'gender', 'country', 'city', 'avatarUrl', 'updatedAt'
-            ])
+            isValidUser(incoming())
+            && incoming().id == existing().id
+            && incoming().email == existing().email
+            && incoming().authProvider == existing().authProvider
+            && incoming().createdAt == existing().createdAt
+            && (
+              isAdmin()
+              || (
+                userId == request.auth.uid
+                && incoming().role == existing().role
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'phone', 'gender', 'country', 'city', 'avatarUrl', 'updatedAt'
+                ])
+              )
+            )
           )
         );
       allow delete: if isSignedIn() && isValidId(userId) && userId != request.auth.uid && isAdmin();

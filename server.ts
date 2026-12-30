@@ -23,8 +23,10 @@ async function startServer() {
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     if (IS_PROD && (req.secure || proto === 'https')) {
       res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
     }
@@ -43,6 +45,17 @@ async function startServer() {
   app.all('/api/chat', (_req, res) => {
     res.setHeader('Allow', 'POST');
     res.status(405).json({ error: 'Method not allowed' });
+  });
+
+  app.get('/.well-known/security.txt', (_req, res) => {
+    const prodPath = path.resolve(__dirname, 'dist/.well-known/security.txt');
+    const devPath = path.resolve(__dirname, 'public/.well-known/security.txt');
+    const targetPath = IS_PROD && fs.existsSync(prodPath) ? prodPath : devPath;
+    if (fs.existsSync(targetPath)) {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      return res.sendFile(targetPath);
+    }
+    return res.status(404).send('Not found');
   });
 
   if (!IS_PROD) {

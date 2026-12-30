@@ -18,6 +18,8 @@ export function FirestoreRulesSyncBanner() {
     financePermissionDenied,
     financeDeniedCollections,
     retryFinanceSubscription,
+    emailVerified,
+    currentUser,
   } = useApp();
 
   const [copiedRules, setCopiedRules] = useState(false);
@@ -86,16 +88,22 @@ export function FirestoreRulesSyncBanner() {
               Publish Updated Firestore Rules to <span className="font-mono">{firebaseProjectId}</span>
             </h2>
             <p className="text-xs leading-relaxed text-amber-900/90 dark:text-amber-100/85">
-              POS &amp; Finance collections (
+              Firestore blocked access to{' '}
               <span className="font-mono font-semibold">
                 {financeDeniedCollections.length > 0
                   ? financeDeniedCollections.join(', ')
-                  : 'invoices, payments, expenses, shifts, auditLogs'}
-              </span>
-              ) are currently blocked because your Firebase project is still running earlier security rules.
+                  : 'bookings, pointTransactions, promoCodes, invoices, payments, expenses, shifts, auditLogs'}
+              </span>{' '}
+              because your Firebase project is still running earlier security rules.
               Paste the updated <span className="font-mono font-semibold">firestore.rules</span> into{' '}
               <strong>Firebase Console → Firestore Database → Rules → Publish</strong>, or run the CLI command below.
             </p>
+            {!emailVerified && currentUser?.role === 'admin' && (
+              <p className="text-xs font-semibold text-rose-800 dark:text-rose-300">
+                Also ensure this account ({currentUser.email}) has email verification completed or a document at{' '}
+                <span className="font-mono">admins/{currentUser.id}</span>.
+              </p>
+            )}
           </div>
         </div>
 

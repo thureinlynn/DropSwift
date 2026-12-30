@@ -10,11 +10,20 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|src/assets/|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|.*\\..*).*)",
+      "source": "/((?!api/|assets/|src/assets/|\\.well-known/|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest|.*\\..*).*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
+    {
+      "source": "/.well-known/security.txt",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        }
+      ]
+    },
     {
       "source": "/sw.js",
       "headers": [
@@ -87,8 +96,12 @@
           "value": "same-origin-allow-popups"
         },
         {
-          "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://api.dicebear.com https://*.googleusercontent.com https://*.gstatic.com; connect-src 'self' https://api.dicebear.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://*.firebaseapp.com; frame-src 'self' https://dropswift-f260c.firebaseapp.com https://*.firebaseapp.com https://accounts.google.com; upgrade-insecure-requests"
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "cross-origin"
+        },
+        {
+          "key": "Content-Security-Policy-Report-Only",
+          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://api.dicebear.com https://*.googleusercontent.com https://*.gstatic.com; connect-src 'self' https://api.dicebear.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://*.firebaseapp.com https://apis.google.com https://accounts.google.com; frame-src 'self' https://dropswift-f260c.firebaseapp.com https://*.firebaseapp.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'"
         }
       ]
     }

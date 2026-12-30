@@ -4,6 +4,7 @@ import {
   EmailAuthProvider,
   onAuthStateChanged,
   reauthenticateWithCredential,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -62,11 +63,13 @@ import {
   validatePromoCode,
 } from '../utils/loyalty';
 import { getDemoDataBreakdown, type DropSwiftBackupPayload } from '../utils/backupData';
+import { parseFirestoreErrorInfo } from '../utils/firestoreDiagnostics';
 import {
   auth,
   getFirebaseErrorMessage,
   googleProvider,
   isBootstrapAdminEmail,
+  isPermissionDeniedError,
 } from '../lib/firebase';
 import type {
   AppDataState,
@@ -478,9 +481,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [promoPermissionDenied, setPromoPermissionDenied] = useState(false);
   const [localPromoCodes, setLocalPromoCodes] = useState<PromoCode[]>(() => loadLocalPromoCodes());
   const [pointTransactions, setPointTransactions] = useState<PointTransaction[]>([]);
+  const [pointsPermissionDenied, setPointsPermissionDenied] = useState(false);
   const [financeError, setFinanceError] = useState<string | null>(null);
   const [financePermissionDenied, setFinancePermissionDenied] = useState(false);
   const [financeDeniedCollections, setFinanceDeniedCollections] = useState<string[]>([]);
+  const [actionDeniedCollections, setActionDeniedCollections] = useState<string[]>([]);
+  const [actionPermissionError, setActionPermissionError] = useState<string | null>(null);
   const [financeRetryTick, setFinanceRetryTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadUiPrefs());
   const rewardNotificationRepo = useMemo(() => createLocalRewardNotificationRepository(), []);
@@ -490,10 +496,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const observedBookingStatusesRef = useRef<Map<string, PackageStatus>>(new Map());
   const liveTransitionIdsRef = useRef<Set<string>>(new Set());
 
+  const recordAdminPermissionError = useCallback(
+    (err: unknown, fallbackCollection?: string) => {
+      if (!isPermissionDeniedError(err)) return;
+      const parsed = parseFirestoreErrorInfo(err);
+      const col = parsed?.collectionName || fallbackCollection;
+      if (col) {
+        setActionDeniedCollections((prev) => (prev.includes(col) ? prev : [...prev, col]));
+      }
+      setActionPermissionError(getFirebaseErrorMessage(err));
+    },
+    [],
+  );
+
   const retryFinanceSubscription = useCallback(() => {
     setFinanceError(null);
     setFinancePermissionDenied(false);
     setFinanceDeniedCollections([]);
+    setActionDeniedCollections([]);
+    setActionPermissionError(null);
+    setPointsPermissionDenied(false);
+    setPromoPermissionDenied(false);
     setFinanceRetryTick((prev) => prev + 1);
   }, []);
 
@@ -681,15 +704,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!authReady || !firebaseUser || !currentUser) {
       setPointTransactions([]);
+      setPointsPermissionDenied(false);
       return;
     }
     const unsub = subscribePointTransactions(
       firebaseUser.uid,
       isAdmin,
-      (list) => setPointTransactions(list),
+      (list) => {
+        setPointTransactions(list);
+        setPointsPermissionDenied(false);
+      },
       () => {
-        // fallback gracefully if rules are not yet published
         setPointTransactions([]);
+        if (isAdmin) {
+          setPointsPermissionDenied(true);
+        }
       },
     );
     return () => unsub();
@@ -706,11 +735,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isAdmin,
       (list) => setBookings(list),
       (err) => {
+        if (isAdmin) {
+          recordAdminPermissionError(err, 'bookings');
+        }
         console.error('Bookings subscription failed:', getFirebaseErrorMessage(err));
       },
     );
     return () => unsub();
-  }, [authReady, firebaseUser, currentUser, isAdmin]);
+  }, [authReady, firebaseUser, currentUser, isAdmin, financeRetryTick, recordAdminPermissionError]);
 
   // Subscribe to all users when signed in as admin
   useEffect(() => {
@@ -721,11 +753,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const unsub = subscribeAllUsersForAdmin(
       (list) => setAllUsers(list),
       (err) => {
+        recordAdminPermissionError(err, 'users');
         console.error('Users subscription failed:', getFirebaseErrorMessage(err));
       },
     );
     return () => unsub();
-  }, [authReady, firebaseUser, isAdmin]);
+  }, [authReady, firebaseUser, isAdmin, financeRetryTick, recordAdminPermissionError]);
 
   // Subscribe to POS & Finance collections ONLY when signed in as admin
   useEffect(() => {
@@ -1014,7 +1047,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resendVerificationEmail = useCallback(async (): Promise<AuthResult> => {
-    return { ok: true };
+    if (!auth.currentUser) {
+      return { ok: false, error: 'Sign in first.' };
+    }
+    if (auth.currentUser.emailVerified) {
+      return { ok: true, needsVerification: false };
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+      return { ok: true, needsVerification: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: getFirebaseErrorMessage(err, 'Could not send verification email.'),
+      };
+    }
   }, []);
 
   const refreshAuthVerification = useCallback(async (): Promise<AuthResult> => {
@@ -1201,10 +1248,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }));
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, 'settings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save exchange rates.') };
       }
     },
-    [currentUser, facilities, isAdmin, settings.customFxToMmk],
+    [currentUser, facilities, isAdmin, recordAdminPermissionError, settings.customFxToMmk],
   );
 
   const createBooking = useCallback(
@@ -1363,10 +1411,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true };
       } catch (err) {
+        if (isAdmin) recordAdminPermissionError(err, 'facilities');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save hub.') };
       }
     },
-    [settings.customFxToMmk],
+    [isAdmin, recordAdminPermissionError, settings.customFxToMmk],
   );
 
   const saveTrip = useCallback(
@@ -1395,10 +1444,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true };
       } catch (err) {
+        if (isAdmin) recordAdminPermissionError(err, 'trips');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save trip.') };
       }
     },
-    [facilities, trips],
+    [facilities, isAdmin, recordAdminPermissionError, trips],
   );
 
   const updateBookingDetails = useCallback(
@@ -1488,10 +1538,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await updateBookingDoc(updated, isAdmin);
         return { ok: true };
       } catch (err) {
+        if (isAdmin) recordAdminPermissionError(err, 'bookings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update booking.') };
       }
     },
-    [bookings, currentUser?.id, currentUser?.name, isAdmin, promoCodes],
+    [bookings, currentUser?.id, currentUser?.name, isAdmin, promoCodes, recordAdminPermissionError],
   );
 
   const deleteBooking = useCallback(
@@ -1507,10 +1558,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await deleteBookingDoc(bookingId);
         return { ok: true };
       } catch (err) {
+        if (isAdmin) recordAdminPermissionError(err, 'bookings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not delete booking.') };
       }
     },
-    [bookings, currentUser?.id, isAdmin],
+    [bookings, currentUser?.id, isAdmin, recordAdminPermissionError],
   );
 
   const updatePackageStatus = useCallback(
@@ -1557,6 +1609,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true };
       } catch (err) {
+        if (isAdmin) recordAdminPermissionError(err, status === 'delivered' ? 'pointTransactions' : 'bookings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update status.') };
       }
     },
@@ -1565,8 +1618,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       currentUser?.name,
       effectiveTrips,
       facilitiesById,
+      isAdmin,
       loyaltyConfig,
       queueRewardNotification,
+      recordAdminPermissionError,
       usersForState,
     ],
   );
@@ -1585,14 +1640,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const prev = bookings.find((b) => b.id === updated.id);
         return prev && prev.status !== updated.status;
       });
-      await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
+      try {
+        await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
+      } catch (err) {
+        if (isAdmin) recordAdminPermissionError(err, 'trips');
+        throw new Error(getFirebaseErrorMessage(err, 'Bulk dispatch failed.'));
+      }
       return {
         dispatchedCount: result.dispatchedCount,
         remainingBookedCount: result.remainingBookedCount,
         tripCode: trip.tripCode,
       };
     },
-    [bookings, effectiveTrips, facilitiesById],
+    [bookings, effectiveTrips, facilitiesById, isAdmin, recordAdminPermissionError],
   );
 
   const bulkArriveTrip = useCallback(
@@ -1604,14 +1664,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const prev = bookings.find((b) => b.id === updated.id);
         return prev && prev.status !== updated.status;
       });
-      await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
+      try {
+        await commitBulkDispatchDocs(result.updatedTrip, changedBookings);
+      } catch (err) {
+        if (isAdmin) recordAdminPermissionError(err, 'trips');
+        throw new Error(getFirebaseErrorMessage(err, 'Could not mark trip arrived.'));
+      }
       return {
         arrivedCount: result.arrivedCount,
         unmovedCount: result.unmovedCount,
         tripCode: trip.tripCode,
       };
     },
-    [bookings, effectiveTrips],
+    [bookings, effectiveTrips, isAdmin, recordAdminPermissionError],
   );
 
   const updateUserRole = useCallback(
@@ -1631,10 +1696,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await setUserRoleDocs(target, nextRole);
         return { ok: true, user: { ...target, role: nextRole } };
       } catch (err) {
+        recordAdminPermissionError(err, 'admins');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update role.') };
       }
     },
-    [currentUser, isAdmin, usersForState],
+    [currentUser, isAdmin, recordAdminPermissionError, usersForState],
   );
 
   const seedInitialCatalog = useCallback(async () => {
@@ -1643,9 +1709,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const result = await seedDefaultCatalogDocs();
       return { ok: true, ...result };
     } catch (err) {
+      recordAdminPermissionError(err, 'facilities');
       return { ok: false, error: getFirebaseErrorMessage(err, 'Could not load default catalog.') };
     }
-  }, [isAdmin]);
+  }, [isAdmin, recordAdminPermissionError]);
 
   const createAdminProxyBooking = useCallback(
     async (input: AdminProxyBookingInput) => {
@@ -1782,10 +1849,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true, ...res };
       } catch (err) {
+        recordAdminPermissionError(err, 'bookings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not create proxy booking.') };
       }
     },
-    [activeShift?.id, bookings, currentUser, effectiveTrips, facilitiesById, isAdmin, settings.customFxToMmk],
+    [activeShift?.id, bookings, currentUser, effectiveTrips, facilitiesById, isAdmin, recordAdminPermissionError, settings.customFxToMmk],
   );
 
   const savePosInvoice = useCallback(
@@ -1813,10 +1881,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true, invoice };
       } catch (err) {
+        recordAdminPermissionError(err, 'invoices');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save invoice.') };
       }
     },
-    [bookings, currentUser, invoices, isAdmin],
+    [bookings, currentUser, invoices, isAdmin, recordAdminPermissionError],
   );
 
   const recordPosPayment = useCallback(
@@ -1843,10 +1912,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true, ...result };
       } catch (err) {
+        recordAdminPermissionError(err, 'payments');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not record payment.') };
       }
     },
-    [activeShift?.id, bookings, currentUser, invoices, isAdmin],
+    [activeShift?.id, bookings, currentUser, invoices, isAdmin, recordAdminPermissionError],
   );
 
   const voidPosInvoice = useCallback(
@@ -1864,10 +1934,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, 'invoices');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not void invoice.') };
       }
     },
-    [currentUser, invoices, isAdmin],
+    [currentUser, invoices, isAdmin, recordAdminPermissionError],
   );
 
   const updateBookingPosStage = useCallback(
@@ -1910,6 +1981,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, stage === 'delivered' ? 'pointTransactions' : 'bookings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not update stage.') };
       }
     },
@@ -1921,6 +1993,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isAdmin,
       loyaltyConfig,
       queueRewardNotification,
+      recordAdminPermissionError,
       usersForState,
     ],
   );
@@ -1945,10 +2018,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true, shift };
       } catch (err) {
+        recordAdminPermissionError(err, 'shifts');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not open shift.') };
       }
     },
-    [activeShift, currentUser, isAdmin],
+    [activeShift, currentUser, isAdmin, recordAdminPermissionError],
   );
 
   const closeCashShift = useCallback(
@@ -1967,10 +2041,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true, shift: closed };
       } catch (err) {
+        recordAdminPermissionError(err, 'shifts');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not close shift.') };
       }
     },
-    [currentUser, isAdmin, shifts],
+    [currentUser, isAdmin, recordAdminPermissionError, shifts],
   );
 
   const saveExpense = useCallback(
@@ -2001,10 +2076,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         return { ok: true, expense };
       } catch (err) {
+        recordAdminPermissionError(err, 'expenses');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save expense.') };
       }
     },
-    [currentUser, effectiveTrips, isAdmin, settings.customFxToMmk],
+    [currentUser, effectiveTrips, isAdmin, recordAdminPermissionError, settings.customFxToMmk],
   );
 
   const deleteExpense = useCallback(
@@ -2018,10 +2094,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await deleteExpenseTransaction(exp, currentUser.name);
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, 'expenses');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not delete expense.') };
       }
     },
-    [currentUser, expenses, isAdmin],
+    [currentUser, expenses, isAdmin, recordAdminPermissionError],
   );
 
   const bulkImportBookings = useCallback(
@@ -2099,10 +2176,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const importedCount = await bulkImportOfflineBookingsBatch(payloads, currentUser.name);
         return { ok: true, importedCount };
       } catch (err) {
+        recordAdminPermissionError(err, 'bookings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Bulk booking import failed.') };
       }
     },
-    [currentUser, effectiveTrips, facilitiesById, isAdmin, settings.customFxToMmk],
+    [currentUser, effectiveTrips, facilitiesById, isAdmin, recordAdminPermissionError, settings.customFxToMmk],
   );
 
   const bulkImportExpenses = useCallback(
@@ -2144,10 +2222,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const importedCount = await bulkImportExpensesBatch(payloads, currentUser.name);
         return { ok: true, importedCount };
       } catch (err) {
+        recordAdminPermissionError(err, 'expenses');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Bulk expense import failed.') };
       }
     },
-    [currentUser, isAdmin, settings.customFxToMmk],
+    [currentUser, isAdmin, recordAdminPermissionError, settings.customFxToMmk],
   );
 
   const importJsonBackup = useCallback(
@@ -2159,10 +2238,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const res = await importBackupToFirestore(payload);
         return { ok: true, ...res };
       } catch (err) {
+        recordAdminPermissionError(err, 'facilities');
         return { ok: false, error: getFirebaseErrorMessage(err, 'JSON backup import failed.') };
       }
     },
-    [currentUser, isAdmin],
+    [currentUser, isAdmin, recordAdminPermissionError],
   );
 
   const clearDemoData = useCallback(async () => {
@@ -2188,9 +2268,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = await clearDemoDataFromFirestore(breakdown);
       return { ok: true, ...res };
     } catch (err) {
+      recordAdminPermissionError(err, 'bookings');
       return { ok: false, error: getFirebaseErrorMessage(err, 'Could not clear demo data.') };
     }
-  }, [bookings, currentUser, effectiveTrips, expenses, facilities, isAdmin]);
+  }, [bookings, currentUser, effectiveTrips, expenses, facilities, isAdmin, recordAdminPermissionError]);
 
   const savePromoCode = useCallback(
     async (promo: PromoCode): Promise<AuthResult> => {
@@ -2230,10 +2311,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await upsertPromoCodeDoc(normalized);
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, 'promoCodes');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save promo code.') };
       }
     },
-    [currentUser, isAdmin, promoPermissionDenied],
+    [currentUser, isAdmin, promoPermissionDenied, recordAdminPermissionError],
   );
 
   const togglePromoCodeActive = useCallback(
@@ -2258,10 +2340,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, 'promoCodes');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not toggle promo code.') };
       }
     },
-    [currentUser, firestorePromoCodes, isAdmin, promoCodes, promoPermissionDenied],
+    [currentUser, firestorePromoCodes, isAdmin, promoCodes, promoPermissionDenied, recordAdminPermissionError],
   );
 
   const deletePromoCode = useCallback(
@@ -2288,10 +2371,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, 'promoCodes');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not delete promo code.') };
       }
     },
-    [currentUser, firestorePromoCodes, isAdmin, promoPermissionDenied],
+    [currentUser, firestorePromoCodes, isAdmin, promoPermissionDenied, recordAdminPermissionError],
   );
 
   const seedDemoPromoCodes = useCallback(async () => {
@@ -2312,9 +2396,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const count = await seedDemoPromoCodesDocs();
       return { ok: true, count };
     } catch (err) {
+      recordAdminPermissionError(err, 'promoCodes');
       return { ok: false, error: getFirebaseErrorMessage(err, 'Could not seed demo promo codes.') };
     }
-  }, [currentUser, isAdmin, promoPermissionDenied]);
+  }, [currentUser, isAdmin, promoPermissionDenied, recordAdminPermissionError]);
 
   const updateLoyaltyConfig = useCallback(
     async (config: LoyaltyConfig): Promise<AuthResult> => {
@@ -2331,20 +2416,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await saveLoyaltyConfigDoc(clean, settings.customFxToMmk);
         return { ok: true };
       } catch (err) {
+        recordAdminPermissionError(err, 'settings');
         return { ok: false, error: getFirebaseErrorMessage(err, 'Could not save loyalty settings.') };
       }
     },
-    [currentUser, isAdmin, settings.customFxToMmk],
+    [currentUser, isAdmin, recordAdminPermissionError, settings.customFxToMmk],
   );
+
+  const combinedDeniedCollections = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...financeDeniedCollections,
+          ...actionDeniedCollections,
+          ...(promoPermissionDenied && isAdmin ? ['promoCodes'] : []),
+          ...(pointsPermissionDenied && isAdmin ? ['pointTransactions'] : []),
+        ]),
+      ),
+    [
+      actionDeniedCollections,
+      financeDeniedCollections,
+      isAdmin,
+      pointsPermissionDenied,
+      promoPermissionDenied,
+    ],
+  );
+
+  const combinedPermissionDenied = useMemo(
+    () =>
+      financePermissionDenied ||
+      actionDeniedCollections.length > 0 ||
+      (isAdmin && (promoPermissionDenied || pointsPermissionDenied)),
+    [actionDeniedCollections.length, financePermissionDenied, isAdmin, pointsPermissionDenied, promoPermissionDenied],
+  );
+
+  const combinedFinanceError = useMemo(() => {
+    if (financeError) return financeError;
+    if (actionPermissionError) return actionPermissionError;
+    if (combinedPermissionDenied && combinedDeniedCollections.length > 0) {
+      return `Firestore security rules blocked access to: ${combinedDeniedCollections.join(', ')}.`;
+    }
+    return null;
+  }, [actionPermissionError, combinedDeniedCollections, combinedPermissionDenied, financeError]);
 
   const value = useMemo<AppContextValue>(
     () => ({
       isReady,
       isCatalogLoaded,
       catalogError,
-      financeError,
-      financePermissionDenied,
-      financeDeniedCollections,
+      financeError: combinedFinanceError,
+      financePermissionDenied: combinedPermissionDenied,
+      financeDeniedCollections: combinedDeniedCollections,
       retryFinanceSubscription,
       emailVerified,
       state,

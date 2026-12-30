@@ -51,6 +51,10 @@ import {
   roundCurrencyAmount,
   subtractMoney,
 } from '../utils/posAccounting';
+import {
+  clampRecentTimeline,
+  normalizePhoneForFirestoreRule,
+} from '../utils/firestoreDiagnostics';
 
 function sanitizeId(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
@@ -90,8 +94,7 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
 }
 
 function normalizePhoneForRule(rawPhone?: string | null): string {
-  const cleaned = (rawPhone || '').trim().slice(0, 40);
-  return cleaned.length >= 3 ? cleaned : 'N/A';
+  return normalizePhoneForFirestoreRule(rawPhone);
 }
 
 function makeUniqueId(prefix: string): string {
@@ -813,12 +816,14 @@ export async function savePosInvoiceTransaction(params: {
         id: invoiceId,
         invoiceNumber,
         bookingId,
-        trackingCode: params.booking.trackingCode,
+        trackingCode: params.booking.trackingCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40),
         tripId: sanitizeId(params.booking.tripId),
         userId: sanitizeId(params.booking.userId),
-        customerName: params.booking.recipientName.trim().slice(0, 120),
+        customerName: params.booking.recipientName.trim().slice(0, 120) || 'Customer',
         customerPhone: normalizePhoneForRule(params.booking.recipientPhone),
-        ...(params.booking.customerEmail ? { customerEmail: params.booking.customerEmail } : {}),
+        ...(params.booking.customerEmail?.trim()
+          ? { customerEmail: params.booking.customerEmail.trim().slice(0, 160) }
+          : {}),
         bookingSource: params.booking.bookingSource || 'app',
         currency: params.booking.currency,
         mmkFxRateSnapshot: params.booking.mmkFxRateSnapshot,
@@ -905,16 +910,18 @@ export async function savePosInvoiceTransaction(params: {
             params.booking.mmkFxRateSnapshot,
           ),
           pricingConfirmed: true,
-          ...(params.confirmedWeightKg !== undefined
+          ...(params.confirmedWeightKg !== undefined &&
+          Number.isFinite(params.confirmedWeightKg) &&
+          params.confirmedWeightKg >= 0
             ? { confirmedWeightKg: params.confirmedWeightKg }
             : {}),
-          confirmedAt: params.booking.confirmedAt || nowIso,
-          confirmedBy: params.booking.confirmedBy || actorName,
+          confirmedAt: (params.booking.confirmedAt || nowIso).slice(0, 40),
+          confirmedBy: (params.booking.confirmedBy || actorName).slice(0, 120),
           status: nextBookingStatus,
           intakeStage: nextStage,
           invoiceId,
           paymentStatus: totals.status,
-          timeline: updatedTimeline.slice(0, 50),
+          timeline: clampRecentTimeline(updatedTimeline, 50),
           updatedAt: serverTimestamp(),
         }),
       );
@@ -1273,7 +1280,7 @@ export async function updateBookingPosStageTransaction(params: {
         note: params.note?.trim() || `Stage updated to ${stageLabelMap[params.stage]}.`,
       };
 
-      const timeline = [...params.booking.timeline, nextEvent].slice(0, 50);
+      const timeline = clampRecentTimeline([...params.booking.timeline, nextEvent], 50);
       const pricingConfirmed =
         params.stage === 'booked' || params.stage === 'cancelled'
           ? params.booking.pricingConfirmed
@@ -1283,11 +1290,13 @@ export async function updateBookingPosStageTransaction(params: {
         status: nextStatus,
         intakeStage: params.stage,
         pricingConfirmed,
-        ...(params.confirmedWeightKg !== undefined
+        ...(params.confirmedWeightKg !== undefined &&
+        Number.isFinite(params.confirmedWeightKg) &&
+        params.confirmedWeightKg >= 0
           ? { confirmedWeightKg: params.confirmedWeightKg }
           : {}),
-        confirmedAt: params.booking.confirmedAt || (pricingConfirmed ? nowIso : undefined),
-        confirmedBy: params.booking.confirmedBy || (pricingConfirmed ? actorName : undefined),
+        confirmedAt: (params.booking.confirmedAt || (pricingConfirmed ? nowIso : undefined))?.slice(0, 40),
+        confirmedBy: (params.booking.confirmedBy || (pricingConfirmed ? actorName : undefined))?.slice(0, 120),
         timeline,
         updatedAt: serverTimestamp(),
       };
@@ -1309,9 +1318,9 @@ export async function updateBookingPosStageTransaction(params: {
             id: txId,
             userId: sanitizeId(params.booking.userId),
             bookingId,
-            trackingCode: params.booking.trackingCode,
+            trackingCode: params.booking.trackingCode.trim().toUpperCase().slice(0, 40),
             points: awardedPoints,
-            reason: `Shipment delivered (${params.booking.trackingCode}) · POS completed by ${actorName}`,
+            reason: `Shipment delivered (${params.booking.trackingCode}) · POS completed by ${actorName}`.slice(0, 300),
             type: 'earned',
             createdAt: serverTimestamp(),
           }),
@@ -1649,8 +1658,8 @@ export async function bulkImportOfflineBookingsBatch(
           tripId: sanitizeId(b.tripId),
           facilityId: sanitizeId(b.facilityId),
           userId: sanitizeId(b.userId),
-          recipientName: b.recipientName.trim().slice(0, 120),
-          recipientPhone: b.recipientPhone.trim().slice(0, 40),
+          recipientName: b.recipientName.trim().slice(0, 120) || 'Customer',
+          recipientPhone: normalizePhoneForRule(b.recipientPhone),
           deliveryNotes: b.deliveryNotes?.trim() ? b.deliveryNotes.trim().slice(0, 600) : undefined,
           currency: b.currency,
           mmkFxRateSnapshot: b.mmkFxRateSnapshot,
@@ -1661,7 +1670,7 @@ export async function bulkImportOfflineBookingsBatch(
           totalMmkSnapshot: b.totalMmkSnapshot,
           pricingConfirmed: Boolean(b.pricingConfirmed),
           status: b.status,
-          timeline: b.timeline.slice(0, 50),
+          timeline: clampRecentTimeline(b.timeline, 50),
           bookingSource: b.bookingSource || 'walk_in',
           createdByAdminId: actor.uid,
           isWalkInCustomer: Boolean(b.isWalkInCustomer),

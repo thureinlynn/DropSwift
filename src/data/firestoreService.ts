@@ -53,6 +53,10 @@ import {
 } from '../utils/cargoLogic';
 import { convertToMmk, DEFAULT_FX_TO_MMK, getCurrencyForRegion } from '../utils/currency';
 import { calculateNextBookingPointsAward, normalizeLoyaltyConfig } from '../utils/loyalty';
+import {
+  clampRecentTimeline,
+  normalizePhoneForFirestoreRule,
+} from '../utils/firestoreDiagnostics';
 import type { DemoDataBreakdown, DropSwiftBackupPayload } from '../utils/backupData';
 
 const createdAtCache = new Map<string, Timestamp>();
@@ -973,13 +977,22 @@ export async function updateBookingDoc(
   const id = sanitizeId(booking.id);
   const path = `bookings/${id}`;
   const ref = doc(db, 'bookings', id);
+  const safeName = booking.recipientName.trim().slice(0, 120) || 'Customer';
+  const safePhone = normalizePhoneForFirestoreRule(booking.recipientPhone);
+  const hasDiscountOrPromo = Boolean(
+    (booking.tierDiscountPercent ?? 0) > 0 ||
+      (booking.tierDiscountAmount ?? 0) > 0 ||
+      booking.promoCodeUsed ||
+      (booking.promoDiscountAmount ?? 0) > 0 ||
+      typeof booking.subtotalAmount === 'number',
+  );
 
   try {
     if (!isAdminAction) {
       // Strictly match owner allowed diff keys in firestore.rules
       const ownerPatch: Record<string, unknown> = {
-        recipientName: booking.recipientName.trim().slice(0, 120),
-        recipientPhone: booking.recipientPhone.trim().slice(0, 40),
+        recipientName: safeName,
+        recipientPhone: safePhone,
         deliveryNotes: booking.deliveryNotes?.trim()
           ? booking.deliveryNotes.trim().slice(0, 600)
           : deleteField(),
@@ -987,12 +1000,16 @@ export async function updateBookingDoc(
           stripUndefined(item as unknown as Record<string, unknown>),
         ),
         subtotal: booking.subtotal,
-        subtotalAmount: booking.subtotalAmount ?? booking.subtotal,
+        ...(hasDiscountOrPromo
+          ? {
+              subtotalAmount: booking.subtotalAmount ?? booking.subtotal,
+              tierDiscountPercent: booking.tierDiscountPercent ?? 0,
+              tierDiscountAmount: booking.tierDiscountAmount ?? 0,
+              promoDiscountAmount: booking.promoDiscountAmount ?? 0,
+              finalTotalAmount: booking.finalTotalAmount ?? booking.totalAmount,
+            }
+          : {}),
         handlingFee: booking.handlingFee,
-        tierDiscountPercent: booking.tierDiscountPercent ?? 0,
-        tierDiscountAmount: booking.tierDiscountAmount ?? 0,
-        promoDiscountAmount: booking.promoDiscountAmount ?? 0,
-        finalTotalAmount: booking.finalTotalAmount ?? booking.totalAmount,
         totalAmount: booking.totalAmount,
         totalMmkSnapshot: booking.totalMmkSnapshot,
         updatedAt: serverTimestamp(),
@@ -1002,8 +1019,8 @@ export async function updateBookingDoc(
     }
 
     const adminPatch: Record<string, unknown> = {
-      recipientName: booking.recipientName.trim().slice(0, 120),
-      recipientPhone: booking.recipientPhone.trim().slice(0, 40),
+      recipientName: safeName,
+      recipientPhone: safePhone,
       deliveryNotes: booking.deliveryNotes?.trim()
         ? booking.deliveryNotes.trim().slice(0, 600)
         : deleteField(),
@@ -1011,27 +1028,39 @@ export async function updateBookingDoc(
         stripUndefined(item as unknown as Record<string, unknown>),
       ),
       subtotal: booking.subtotal,
-      subtotalAmount: booking.subtotalAmount ?? booking.subtotal,
+      ...(hasDiscountOrPromo
+        ? {
+            subtotalAmount: booking.subtotalAmount ?? booking.subtotal,
+            tierDiscountPercent: booking.tierDiscountPercent ?? 0,
+            tierDiscountAmount: booking.tierDiscountAmount ?? 0,
+            ...(booking.promoCodeUsed
+              ? { promoCodeUsed: booking.promoCodeUsed.trim().toUpperCase().slice(0, 40) }
+              : {}),
+            promoDiscountAmount: booking.promoDiscountAmount ?? 0,
+            finalTotalAmount: booking.finalTotalAmount ?? booking.totalAmount,
+          }
+        : {}),
       handlingFee: booking.handlingFee,
-      tierDiscountPercent: booking.tierDiscountPercent ?? 0,
-      tierDiscountAmount: booking.tierDiscountAmount ?? 0,
-      ...(booking.promoCodeUsed ? { promoCodeUsed: booking.promoCodeUsed } : {}),
-      promoDiscountAmount: booking.promoDiscountAmount ?? 0,
-      finalTotalAmount: booking.finalTotalAmount ?? booking.totalAmount,
       totalAmount: booking.totalAmount,
       totalMmkSnapshot: booking.totalMmkSnapshot,
-      ...(typeof booking.pointsEarned === 'number' ? { pointsEarned: booking.pointsEarned } : {}),
-      ...(typeof booking.pointsAwarded === 'boolean' ? { pointsAwarded: booking.pointsAwarded } : {}),
+      ...(typeof booking.pointsEarned === 'number' && booking.pointsEarned > 0
+        ? { pointsEarned: booking.pointsEarned }
+        : {}),
+      ...(typeof booking.pointsAwarded === 'boolean' && booking.pointsAwarded
+        ? { pointsAwarded: booking.pointsAwarded }
+        : {}),
       pricingConfirmed: Boolean(booking.pricingConfirmed),
       confirmedWeightKg:
-        typeof booking.confirmedWeightKg === 'number'
+        typeof booking.confirmedWeightKg === 'number' &&
+        Number.isFinite(booking.confirmedWeightKg) &&
+        booking.confirmedWeightKg >= 0
           ? booking.confirmedWeightKg
           : deleteField(),
       confirmedAt: booking.confirmedAt ? booking.confirmedAt.slice(0, 40) : deleteField(),
       confirmedBy: booking.confirmedBy ? booking.confirmedBy.slice(0, 120) : deleteField(),
       status: booking.status,
       ...(booking.intakeStage ? { intakeStage: booking.intakeStage } : {}),
-      timeline: booking.timeline.slice(0, 50).map((ev) =>
+      timeline: clampRecentTimeline(booking.timeline, 50).map((ev) =>
         stripUndefined(ev as unknown as Record<string, unknown>),
       ),
       updatedAt: serverTimestamp(),
@@ -1107,30 +1136,48 @@ export async function deliverBookingWithPointsTransaction(params: {
             )
           : 0;
 
+      const hasDiscountOrPromo = Boolean(
+        (updatedLocal.tierDiscountPercent ?? 0) > 0 ||
+          (updatedLocal.tierDiscountAmount ?? 0) > 0 ||
+          updatedLocal.promoCodeUsed ||
+          (updatedLocal.promoDiscountAmount ?? 0) > 0 ||
+          typeof liveData.subtotalAmount === 'number',
+      );
+
       const bookingPatch: Record<string, unknown> = {
+        recipientName: updatedLocal.recipientName.trim().slice(0, 120) || 'Customer',
+        recipientPhone: normalizePhoneForFirestoreRule(updatedLocal.recipientPhone),
         items: updatedLocal.items.slice(0, 50).map((item) =>
           stripUndefined(item as unknown as Record<string, unknown>),
         ),
         subtotal: updatedLocal.subtotal,
-        subtotalAmount: updatedLocal.subtotalAmount ?? updatedLocal.subtotal,
+        ...(hasDiscountOrPromo
+          ? {
+              subtotalAmount: updatedLocal.subtotalAmount ?? updatedLocal.subtotal,
+              tierDiscountPercent: updatedLocal.tierDiscountPercent ?? 0,
+              tierDiscountAmount: updatedLocal.tierDiscountAmount ?? 0,
+              ...(updatedLocal.promoCodeUsed
+                ? { promoCodeUsed: updatedLocal.promoCodeUsed.trim().toUpperCase().slice(0, 40) }
+                : {}),
+              promoDiscountAmount: updatedLocal.promoDiscountAmount ?? 0,
+              finalTotalAmount: updatedLocal.finalTotalAmount ?? updatedLocal.totalAmount,
+            }
+          : {}),
         handlingFee: updatedLocal.handlingFee,
-        tierDiscountPercent: updatedLocal.tierDiscountPercent ?? 0,
-        tierDiscountAmount: updatedLocal.tierDiscountAmount ?? 0,
-        ...(updatedLocal.promoCodeUsed ? { promoCodeUsed: updatedLocal.promoCodeUsed } : {}),
-        promoDiscountAmount: updatedLocal.promoDiscountAmount ?? 0,
-        finalTotalAmount: updatedLocal.finalTotalAmount ?? updatedLocal.totalAmount,
         totalAmount: updatedLocal.totalAmount,
         totalMmkSnapshot: updatedLocal.totalMmkSnapshot,
         pricingConfirmed: Boolean(updatedLocal.pricingConfirmed),
         confirmedWeightKg:
-          typeof updatedLocal.confirmedWeightKg === 'number'
+          typeof updatedLocal.confirmedWeightKg === 'number' &&
+          Number.isFinite(updatedLocal.confirmedWeightKg) &&
+          updatedLocal.confirmedWeightKg >= 0
             ? updatedLocal.confirmedWeightKg
             : deleteField(),
         confirmedAt: updatedLocal.confirmedAt ? updatedLocal.confirmedAt.slice(0, 40) : deleteField(),
         confirmedBy: updatedLocal.confirmedBy ? updatedLocal.confirmedBy.slice(0, 120) : deleteField(),
         status: updatedLocal.status,
         ...(updatedLocal.intakeStage ? { intakeStage: updatedLocal.intakeStage } : {}),
-        timeline: updatedLocal.timeline.slice(0, 50).map((ev) =>
+        timeline: clampRecentTimeline(updatedLocal.timeline, 50).map((ev) =>
           stripUndefined(ev as unknown as Record<string, unknown>),
         ),
         updatedAt: serverTimestamp(),
@@ -1155,9 +1202,9 @@ export async function deliverBookingWithPointsTransaction(params: {
             id: txId,
             userId: sanitizeId(params.booking.userId),
             bookingId: id,
-            trackingCode: params.booking.trackingCode,
+            trackingCode: params.booking.trackingCode.trim().toUpperCase().slice(0, 40),
             points: awardedPoints,
-            reason: `Shipment delivered (${params.booking.trackingCode}) · Confirmed by ${params.actorName}`,
+            reason: `Shipment delivered (${params.booking.trackingCode}) · Confirmed by ${params.actorName}`.slice(0, 300),
             type: 'earned',
             createdAt: serverTimestamp(),
           }),
@@ -1201,7 +1248,7 @@ export async function commitBulkDispatchDocs(
     const bId = sanitizeId(b.id);
     batch.update(doc(db, 'bookings', bId), {
       status: b.status,
-      timeline: b.timeline.slice(0, 50).map((ev) =>
+      timeline: clampRecentTimeline(b.timeline, 50).map((ev) =>
         stripUndefined(ev as unknown as Record<string, unknown>),
       ),
       updatedAt: serverTimestamp(),
@@ -1272,10 +1319,14 @@ export async function seedDefaultCatalogDocs(): Promise<{
     );
   }
 
-  batch.set(doc(db, 'settings', 'global'), {
-    customFxToMmk: seed.settings.customFxToMmk,
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    doc(db, 'settings', 'global'),
+    {
+      customFxToMmk: seed.settings.customFxToMmk,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
 
   try {
     await batch.commit();
@@ -1369,10 +1420,14 @@ export async function importBackupToFirestore(payload: DropSwiftBackupPayload): 
   const rootOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
   if (fxUpdated) {
     rootOps.push((batch) =>
-      batch.set(doc(db, 'settings', 'global'), {
-        customFxToMmk: fxRates,
-        updatedAt: serverTimestamp(),
-      }),
+      batch.set(
+        doc(db, 'settings', 'global'),
+        {
+          customFxToMmk: fxRates,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      ),
     );
   }
 

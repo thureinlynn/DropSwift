@@ -7,6 +7,10 @@ import {
   initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
+import {
+  formatPermissionDeniedMessage,
+  isPermissionDeniedMessageOrCode,
+} from '../utils/firestoreDiagnostics';
 
 export const BOOTSTRAP_ADMIN_EMAILS = [
   'netcross.mm@gmail.com',
@@ -133,19 +137,7 @@ export function handleFirestoreError(
 }
 
 export function isPermissionDeniedError(error: unknown): boolean {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code)
-      : '';
-  if (code === 'permission-denied') return true;
-  if (error instanceof Error) {
-    const lower = error.message.toLowerCase();
-    return (
-      lower.includes('missing or insufficient permissions') ||
-      lower.includes('permission-denied')
-    );
-  }
-  return false;
+  return isPermissionDeniedMessageOrCode(error);
 }
 
 export function getFirebaseErrorMessage(error: unknown, fallback = 'Something went wrong.'): string {
@@ -153,6 +145,10 @@ export function getFirebaseErrorMessage(error: unknown, fallback = 'Something we
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
+
+  if (code === 'permission-denied' || isPermissionDeniedMessageOrCode(error)) {
+    return formatPermissionDeniedMessage(error, firebaseProjectId);
+  }
 
   switch (code) {
     case 'auth/invalid-credential':
@@ -181,15 +177,10 @@ export function getFirebaseErrorMessage(error: unknown, fallback = 'Something we
       return 'Network error. Please check your internet connection.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
-    case 'permission-denied':
-      return 'Permission denied by Firestore rules. Ensure you are signed in and that the latest Firestore rules are published.';
     default: {
       if (error instanceof Error && error.message) {
         if (error.message.includes('the client is offline')) {
           return 'Unable to reach Firestore. Check your Firebase configuration and internet connection.';
-        }
-        if (error.message.includes('Missing or insufficient permissions')) {
-          return 'Missing or insufficient permissions in Firestore.';
         }
         return error.message;
       }

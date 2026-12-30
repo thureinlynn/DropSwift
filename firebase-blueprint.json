@@ -85,6 +85,14 @@
         "invoiceId": { "type": "string", "maxLength": 128 },
         "paymentStatus": { "type": "string", "enum": ["unpaid", "partial", "paid", "refunded", "void"] },
         "intakeStage": { "type": "string", "enum": ["booked", "received_warehouse", "weighed_invoiced", "paid", "in_transit", "arrived", "ready_for_pickup", "delivered", "cancelled"] },
+        "subtotalAmount": { "type": "number" },
+        "tierDiscountPercent": { "type": "number" },
+        "tierDiscountAmount": { "type": "number" },
+        "promoCodeUsed": { "type": "string", "maxLength": 40 },
+        "promoDiscountAmount": { "type": "number" },
+        "finalTotalAmount": { "type": "number" },
+        "pointsEarned": { "type": "number" },
+        "pointsAwarded": { "type": "boolean" },
         "createdAt": { "type": "object", "format": "timestamp" },
         "updatedAt": { "type": "object", "format": "timestamp" }
       },
@@ -106,6 +114,7 @@
         "authProvider": { "type": "string", "enum": ["google", "email"] },
         "avatarSeed": { "type": "string", "minLength": 1, "maxLength": 80 },
         "avatarPresetIndex": { "type": "number" },
+        "points": { "type": "number" },
         "createdAt": { "type": "object", "format": "timestamp" },
         "updatedAt": { "type": "object", "format": "timestamp" }
       },
@@ -125,10 +134,11 @@
     },
     "GlobalSettings": {
       "title": "GlobalSettings",
-      "description": "Shared operational FX rates for MMK equivalents across origin hubs.",
+      "description": "Shared operational FX rates and loyalty tier configuration across origin hubs.",
       "type": "object",
       "properties": {
         "customFxToMmk": { "type": "object" },
+        "loyaltyConfig": { "type": "object" },
         "updatedAt": { "type": "object", "format": "timestamp" }
       },
       "required": ["customFxToMmk", "updatedAt"]
@@ -286,6 +296,43 @@
         "createdAt": { "type": "object", "format": "timestamp" }
       },
       "required": ["id", "action", "entityType", "entityId", "entityLabel", "actorAdminId", "actorAdminName", "summary", "createdAt"]
+    },
+    "PromoCode": {
+      "title": "PromoCode",
+      "description": "Promotional discount codes with facility scoping, usage caps, and expiration tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "description": { "type": "string", "maxLength": 300 },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed_mmk"] },
+        "value": { "type": "number" },
+        "facilityId": { "type": "string", "maxLength": 64 },
+        "minOrderMmk": { "type": "number" },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "expiresAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "object", "format": "timestamp" },
+        "updatedAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "code", "discountType", "value", "maxUses", "usedCount", "expiresAt", "isActive", "createdAt", "updatedAt"]
+    },
+    "PointTransaction": {
+      "title": "PointTransaction",
+      "description": "Immutable loyalty point earn/adjustment log entry for customer shipments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "trackingCode": { "type": "string", "maxLength": 40 },
+        "points": { "type": "number" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "type": { "type": "string", "enum": ["earned", "adjusted"] },
+        "createdAt": { "type": "object", "format": "timestamp" }
+      },
+      "required": ["id", "userId", "points", "reason", "type", "createdAt"]
     }
   },
   "firestore": {
@@ -336,6 +383,14 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLogEntry" },
       "description": "Immutable financial & operational audit trail (admin read/create only; update/delete forbidden)."
+    },
+    "/promoCodes/{promoId}": {
+      "schema": { "$ref": "#/entities/PromoCode" },
+      "description": "Promotional discount codes (public read, admin CRUD, atomic counter redemption)."
+    },
+    "/pointTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/PointTransaction" },
+      "description": "Customer loyalty point audit entries (owner/admin read, admin create only)."
     }
   }
 }
